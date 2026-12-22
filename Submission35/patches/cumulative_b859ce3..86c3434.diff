@@ -1,0 +1,769 @@
+diff --git a/migrations/0029_house_looks.sql b/migrations/0029_house_looks.sql
+index e3c9b16..63ecc62 100644
+--- a/migrations/0029_house_looks.sql
++++ b/migrations/0029_house_looks.sql
+@@ -11,18 +11,32 @@ CREATE TABLE world_house_looks (
+ );
+ 
+ -- A separately invoked deployment action publishes the five looks (6,000 GOLD each). It is not a wallet-admin
+--- signature or a ledger entry, and it does not change any GOLD control: sales also need the Worker setting
+--- WORLD_HOUSE_LOOKS=enabled and the shared service control.
++-- signature or a ledger entry, and it does not change any GOLD control: sales also need the Worker settings
++-- WORLD_HOUSE_LOOKS=enabled and WORLD_HOUSE_LOOKS_SALES=enabled, a page build that shows the looks, and the shared
++-- service control.
+ CREATE TABLE house_look_release_actions (
+  id TEXT PRIMARY KEY,
+  actor TEXT NOT NULL CHECK(actor='authorized-deployment'),
+  catalogue TEXT NOT NULL CHECK(catalogue='house-looks-1'),
+  created_ms INTEGER NOT NULL CHECK(created_ms>0)
+ );
+-CREATE TRIGGER house_look_release_enable BEFORE INSERT ON house_look_release_actions BEGIN
++CREATE TRIGGER house_look_release_baseline BEFORE INSERT ON house_look_release_actions BEGIN
+  SELECT CASE WHEN EXISTS(SELECT 1 FROM house_look_release_actions)
+  OR EXISTS(SELECT 1 FROM world_gold_products WHERE product LIKE 'house-look-%')
+  THEN RAISE(ABORT,'HOUSE_LOOK_RELEASE_BASELINE_CHANGED') END;
++END;
++-- The price is fixed in the database, not only in code: no row for a house look can be written before the release
++-- action, for a look outside the catalogue, as anything but a service, or at any price but 6,000 GOLD. This also
++-- binds the World GOLD administrator command, which may still publish a later version of a look (to close or reopen
++-- its sale) but only at this price. An order is quoted from the newest row, so no order can carry another price.
++CREATE TRIGGER house_look_products_fixed BEFORE INSERT ON world_gold_products WHEN NEW.product LIKE 'house-look-%' BEGIN
++ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM house_look_release_actions)
++ OR NEW.product NOT IN ('house-look-s1-v1','house-look-s2-v1','house-look-s3-v1','house-look-s4-v1','house-look-s5-v1')
++ OR NEW.kind IS NOT 'service' OR NEW.embeo IS NOT NULL OR CAST(NEW.gold AS TEXT) IS NOT '6000'
++ THEN RAISE(ABORT,'HOUSE_LOOK_PRODUCT_FIXED') END;
++END;
++-- After the row of the action exists, so the rule above lets these five rows in. If one is refused, the action is undone.
++CREATE TRIGGER house_look_release_enable AFTER INSERT ON house_look_release_actions BEGIN
+  INSERT INTO world_gold_products(id,product,version,kind,title,gold,embeo,enabled,created_ms) VALUES
+  ('house-look-s1-v1-v1','house-look-s1-v1',1,'service','房子外觀・彎帽小屋',6000,NULL,1,NEW.created_ms),
+  ('house-look-s2-v1-v1','house-look-s2-v1',1,'service','房子外觀・書房',6000,NULL,1,NEW.created_ms),
+diff --git a/migrations/0030_clonex_pods.sql b/migrations/0030_clonex_pods.sql
+index 8442c53..a23857c 100644
+--- a/migrations/0030_clonex_pods.sql
++++ b/migrations/0030_clonex_pods.sql
+@@ -2,17 +2,31 @@
+ -- GOLD order the player signs on imdember.com, kept for good, no refund, like the house looks (0029).
+ -- The unlock is the wallet's live paid order (server/clone-pods.ts); nothing else is stored.
+ -- This migration does not enable any product or payment control. A separately invoked deployment action publishes the
+--- two products; sales also need the Worker settings CLONEX_PODS and CLONEX_PODS_SALES and the shared service control.
++-- two products; sales also need the Worker settings CLONEX_PODS and CLONEX_PODS_SALES, the private cabin bucket bound
++-- (CLONEX_CABINS), and the shared service control.
+ CREATE TABLE clonex_pod_release_actions (
+  id TEXT PRIMARY KEY,
+  actor TEXT NOT NULL CHECK(actor='authorized-deployment'),
+  catalogue TEXT NOT NULL CHECK(catalogue='clonex-pods-1'),
+  created_ms INTEGER NOT NULL CHECK(created_ms>0)
+ );
+-CREATE TRIGGER clonex_pod_release_enable BEFORE INSERT ON clonex_pod_release_actions BEGIN
++CREATE TRIGGER clonex_pod_release_baseline BEFORE INSERT ON clonex_pod_release_actions BEGIN
+  SELECT CASE WHEN EXISTS(SELECT 1 FROM clonex_pod_release_actions)
+  OR EXISTS(SELECT 1 FROM world_gold_products WHERE product LIKE 'clonex-%')
+  THEN RAISE(ABORT,'CLONEX_POD_RELEASE_BASELINE_CHANGED') END;
++END;
++-- The price is fixed in the database, not only in code: no row for a ship unlock can be written before the release
++-- action, for a ship outside the catalogue, as anything but a service, or at any price but 600 GOLD (EXOPOD) and
++-- 6,000 GOLD (LUXPOD). This also binds the World GOLD administrator command, which may still publish a later version
++-- (to close or reopen the sale) but only at this price. An order is quoted from the newest row, so none carries another.
++CREATE TRIGGER clonex_pod_products_fixed BEFORE INSERT ON world_gold_products WHEN NEW.product LIKE 'clonex-%' BEGIN
++ SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM clonex_pod_release_actions)
++ OR NEW.kind IS NOT 'service' OR NEW.embeo IS NOT NULL
++ OR CAST(NEW.gold AS TEXT) IS NOT CASE NEW.product WHEN 'clonex-exopod-v1' THEN '600' WHEN 'clonex-luxpod-v1' THEN '6000' ELSE '' END
++ THEN RAISE(ABORT,'CLONEX_POD_PRODUCT_FIXED') END;
++END;
++-- After the row of the action exists, so the rule above lets these two rows in. If one is refused, the action is undone.
++CREATE TRIGGER clonex_pod_release_enable AFTER INSERT ON clonex_pod_release_actions BEGIN
+  INSERT INTO world_gold_products(id,product,version,kind,title,gold,embeo,enabled,created_ms) VALUES
+  ('clonex-exopod-v1-v1','clonex-exopod-v1',1,'service','CloneX 飛船・EXOPOD 永久解鎖',600,NULL,1,NEW.created_ms),
+  ('clonex-luxpod-v1-v1','clonex-luxpod-v1',1,'service','CloneX 飛船・LUXPOD 永久解鎖',6000,NULL,1,NEW.created_ms);
+diff --git a/server/clone-pods.ts b/server/clone-pods.ts
+index c49274a..239fdb0 100644
+--- a/server/clone-pods.ts
++++ b/server/clone-pods.ts
+@@ -2,7 +2,8 @@ import {decodeFunctionResult,encodeFunctionData} from 'viem';
+ import type {D1Database} from './d1.ts';
+ import {API_HEADERS,LimiterMissing} from './world-api.ts';
+ import {readSession} from './auth.ts';
+-import {rpc,OwnershipUnavailable,type ChainAccess} from './ownership.ts';
++import {rpc,OwnershipUnavailable,CHAIN_TIMEOUT_MS,type ChainAccess} from './ownership.ts';
++import type {WaitUntil} from './gateway.ts';
+ import {livePaidOrder} from './house-looks.ts';
+ import type {GoldDeliveryProvider} from './world-gold-delivery.ts';
+ import {CLONE_PODS,CLONE_POD_CONTRACT,CLONE_POD_PRODUCTS,clonePodById,clonePodByProduct,type ClonePod,type ClonePodId} from '../src/shared/clonePods.ts';
+@@ -10,18 +11,24 @@ import {CLONE_PODS,CLONE_POD_CONTRACT,CLONE_POD_PRODUCTS,clonePodById,clonePodBy
+ // - The wallet is only ever the signed-in session's; the browser never names an address or claims a holding.
+ // - A ship is unlocked by the wallet's live paid GOLD order for it (kept for good), or by a balance of its NFT read now
+ //   from mainnet: one eth_call of balanceOfBatch. An answer is reused for HOLDING_TTL_MS, a failed read never is.
++// - A wallet has one read in flight at a time: requests that arrive meanwhile wait for it. Each read spends the wallet's
++//   own share (20 a minute) before one unit of the budget all wallets share, so one wallet cannot use up the budget.
+ // - Fail closed: no answer from the chain is "not checked" (503 for the cabin), never "holds nothing" and never access.
+ // - Nothing here writes to the database, or debits or credits GOLD: buying is the GOLD panel's own signed order.
+-// Routes (worker/app.ts, only when CLONEX_PODS is 'enabled'), GET only, never cached:
++// Routes (worker/app.ts, only when CLONEX_PODS is 'enabled'; the GOLD unlock is sold only with CLONEX_PODS_SALES and the
++// cabin bucket bound, see clonePodSales there), GET only, never cached:
+ //   /api/world/clonex/pods             which ships this session may use, why, and whether the GOLD sale is open
+ //   /api/world/clonex/cabin/exo|lux    the private cabin model, streamed from the bucket after the same check
+ export const PODS_PATH='/api/world/clonex/pods',CABIN_PATH='/api/world/clonex/cabin/';
+ export const HOLDING_TTL_MS=30_000,HOLDING_CACHE_MAX=512;
++/** A request waits this long, on its own timer, for a read another request started (the chain call's own bound and a
++ *  little). A read older than READING_MAX_AGE_MS is presumed lost with the request that started it: the next reads again. */
++export const READING_WAIT_MS=CHAIN_TIMEOUT_MS+2_000,READING_MAX_AGE_MS=CHAIN_TIMEOUT_MS+5_000;
+ export type Holding=Readonly<Record<ClonePodId,boolean>>;
+ export type HoldingCache=Map<string,{at:number;held:Holding}>;
+ /** The part of an R2 bucket binding used here. */
+ export type CabinStore={get(key:string):Promise<{body:ReadableStream|null;size:number}|null>};
+-export type ClonePodsDeps={db?:D1Database;cabins?:CabinStore;chain:ChainAccess;cache:HoldingCache;now?:()=>number;ready?:boolean;client?:string;
++export type ClonePodsDeps={db?:D1Database;cabins?:CabinStore;chain:ChainAccess;cache:HoldingCache;now?:()=>number;ready?:boolean;client?:string;waitUntil?:WaitUntil;
+   allow?:(scope:'home'|'code',key:string)=>Promise<boolean>};
+ const BALANCES=[{type:'function',name:'balanceOfBatch',stateMutability:'view',inputs:[{name:'accounts',type:'address[]'},{name:'ids',type:'uint256[]'}],outputs:[{name:'',type:'uint256[]'}]}] as const;
+ const PRICE=Object.freeze({exo:CLONE_PODS[0].gold,lux:CLONE_PODS[1].gold});
+@@ -63,15 +70,40 @@ export function createClonePodDelivery():GoldDeliveryProvider{
+   }};
+ }
+ class Busy extends Error{}
++/** The chain reads in flight, by wallet; per isolate, like the cache they fill. A read settles with its answer or its
++ *  error and never rejects, so one that nobody waits for any more leaves nothing unhandled. */
++type Reading={at:number;read:Promise<Holding|Error>};
++const READINGS=new WeakMap<HoldingCache,Map<string,Reading>>(),LATE=Symbol('late');
+ async function holding(wallet:string,deps:ClonePodsDeps,now:number):Promise<Holding>{
+   const kept=deps.cache.get(wallet);
+   if(kept&&now>=kept.at&&now-kept.at<HOLDING_TTL_MS)return kept.held;
+-  // One shared budget for every chain read of this feature; a refusal is "not checked", as a failed read is.
+-  if(deps.allow&&!await deps.allow('code','chain:clonex-pods'))throw new Busy();
+-  const held=await podsHeld(deps.chain,wallet);
+-  deps.cache.delete(wallet);deps.cache.set(wallet,{at:now,held});
+-  while(deps.cache.size>HOLDING_CACHE_MAX)deps.cache.delete(deps.cache.keys().next().value!);
+-  return held;
++  let readings=READINGS.get(deps.cache);if(!readings)READINGS.set(deps.cache,readings=new Map());
++  const map=readings,running=map.get(wallet);
++  // A read of this wallet is already in flight: wait for it and take its answer, spending nothing. The read belongs to
++  // the request that started it (kept alive by that request's waitUntil), so the wait is bounded on this request's own
++  // timer; no answer in that time is "not checked", never a second read.
++  if(running&&now>=running.at&&now-running.at<READING_MAX_AGE_MS){
++    let timer:ReturnType<typeof setTimeout>|undefined;
++    const out=await Promise.race([running.read,new Promise<typeof LATE>(done=>{timer=setTimeout(()=>done(LATE),READING_WAIT_MS);})]);
++    clearTimeout(timer);
++    if(out===LATE)throw new Busy();
++    if(out instanceof Error)throw out;
++    return out;
++  }
++  const read=(async():Promise<Holding|Error>=>{
++    try{
++      // The wallet's own share first (AUTH_LIMITER under this key: 20 a minute), then one unit of the budget every chain
++      // read of this feature shares. A refusal of either is "not checked", as a failed read is; a wallet past its own
++      // share takes nothing from the shared budget.
++      if(deps.allow&&!(await deps.allow('home','chain:clonex-pods:'+wallet)&&await deps.allow('code','chain:clonex-pods')))return new Busy();
++      const held=await podsHeld(deps.chain,wallet);
++      deps.cache.delete(wallet);deps.cache.set(wallet,{at:now,held});
++      while(deps.cache.size>HOLDING_CACHE_MAX)deps.cache.delete(deps.cache.keys().next().value!);
++      return held;
++    }catch(e){return e instanceof Error?e:new Error(String(e));}
++  })(),entry:Reading={at:now,read};
++  map.set(wallet,entry);void read.then(()=>{if(map.get(wallet)===entry)map.delete(wallet);});deps.waitUntil?.(read);
++  const out=await read;if(out instanceof Error)throw out;return out;
+ }
+ export async function handleClonePods(request:Request,deps:ClonePodsDeps):Promise<Response|null>{
+   const path=new URL(request.url).pathname,cabin=path.startsWith(CABIN_PATH);
+diff --git a/server/commons.ts b/server/commons.ts
+index b0016c5..0fc202e 100644
+--- a/server/commons.ts
++++ b/server/commons.ts
+@@ -1,6 +1,7 @@
+ import type {D1Database} from './d1.ts';
+ import {API_HEADERS,LimiterMissing} from './world-api.ts';
+-import {allowedOrigin,readSession,BODY_LIMIT} from './auth.ts';
++import {allowedOrigin,readSession} from './auth.ts';
++import {readJsonBody} from './json-body.ts';
+ import {TOWN_PROJECTS,BLESSINGS,BLESS_PER_DAY,townProject,blessing,taipeiDay} from '../src/shared/commons.ts';
+ // 社群文明與鄰居祝福 (migrations/0028; src/shared/commons.ts). Site-only records: this file never reads or writes
+ // GOLD, EMBEO, orders or any control, and nothing here can be bought.
+@@ -51,11 +52,6 @@ async function mine(db:D1Database,wallet:string,now:number){
+   return {projects:await projectStates(db),bricks:Object.fromEntries(TOWN_PROJECTS.map(p=>{const g=gifts.results.find(r=>r.project===p.id);return [p.id,{mine:Number(g?.n??0),today:Number(g?.today??0)===1}];})),
+     received:await homeBlessings(db,wallet),blessedToday:sent.results.map(r=>r.home),blessedHomes:Number(homes?.n??0),blessLeft:Math.max(0,BLESS_PER_DAY-sent.results.length)};
+ }
+-async function body(request:Request):Promise<Record<string,unknown>|null>{
+-  if(!/^application\/json\b/i.test(request.headers.get('content-type')??''))return null;
+-  const text=await request.text();if(text.length>BODY_LIMIT)return null;
+-  try{const v:unknown=JSON.parse(text);return v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;}catch{return null;}
+-}
+ export async function handleCommons(request:Request,deps:CommonsDeps):Promise<Response|null>{
+   const url=new URL(request.url),path=url.pathname,allowed=PATHS.get(path);if(!allowed)return null;
+   if(!allowed.includes(request.method))return fail(405,'METHOD_NOT_ALLOWED',{Allow:allowed.join(', ')});
+@@ -66,11 +62,12 @@ export async function handleCommons(request:Request,deps:CommonsDeps):Promise<Re
+     if(!await permit(write?'home':'api'))return fail(429,'RATE_LIMITED',{'Retry-After':'60'});
+     if(path===COMMONS_PATH)return reply(200,{projects:await projectStates(db)},{'Cache-Control':'public, max-age=60'});
+     if(path===COMMONS_PATH+'/home'){const owner=url.searchParams.get('owner')??'';if(!WALLET.test(owner))return fail(400,'BAD_REQUEST');return reply(200,{owner,blessings:await homeBlessings(db,owner)},{'Cache-Control':'public, max-age=60'});}
+-    const input=write?await body(request):null;
+-    if(path===COMMONS_PATH+'/gift'&&(!input||Object.keys(input).length!==1||!townProject(input.project)))return fail(400,'BAD_REQUEST');
+-    if(path===COMMONS_PATH+'/bless'&&(!input||Object.keys(input).length!==2||typeof input.home!=='string'||!WALLET.test(input.home)||!blessing(input.kind)))return fail(400,'BAD_REQUEST');
+     const now=clock(),session=await readSession(request,db,now);
+     if(typeof session==='string')return fail(401,session==='none'?'AUTH_REQUIRED':session);
++    // The body is read only for a signed-in wallet, and never past BODY_LIMIT bytes (server/json-body.ts).
++    const input=write?await readJsonBody(request):null;
++    if(path===COMMONS_PATH+'/gift'&&(!input||Object.keys(input).length!==1||!townProject(input.project)))return fail(400,'BAD_REQUEST');
++    if(path===COMMONS_PATH+'/bless'&&(!input||Object.keys(input).length!==2||typeof input.home!=='string'||!WALLET.test(input.home)||!blessing(input.kind)))return fail(400,'BAD_REQUEST');
+     if(path===COMMONS_PATH+'/gift'){const given=await giveBrick(db,input!.project as string,session.address,now);return reply(200,{given,...await mine(db,session.address,now)});}
+     if(path===COMMONS_PATH+'/bless'){const result=await bless(db,input!.home as string,session.address,input!.kind as number,now);if(result==='SELF')return fail(400,'OWN_HOME');return reply(200,{result,...await mine(db,session.address,now)});}
+     return reply(200,await mine(db,session.address,now));
+diff --git a/server/house-looks.ts b/server/house-looks.ts
+index 3f46b1c..0f19790 100644
+--- a/server/house-looks.ts
++++ b/server/house-looks.ts
+@@ -1,6 +1,7 @@
+ import type {D1Database} from './d1.ts';
+ import {API_HEADERS,LimiterMissing} from './world-api.ts';
+-import {allowedOrigin,readSession,BODY_LIMIT} from './auth.ts';
++import {allowedOrigin,readSession} from './auth.ts';
++import {readJsonBody} from './json-body.ts';
+ import type {GoldDeliveryProvider} from './world-gold-delivery.ts';
+ import {HOUSE_LOOKS,HOUSE_LOOK_PRODUCTS,houseLookById,houseLookByProduct,type HouseLookId} from '../src/shared/houseLooks.ts';
+ // 付費房子外觀 (owner decisions 2026-12-20; src/shared/houseLooks.ts). A look is bought once with a World GOLD order the
+@@ -9,11 +10,13 @@ import {HOUSE_LOOKS,HOUSE_LOOK_PRODUCTS,houseLookById,houseLookByProduct,type Ho
+ //   The one-time rule runs inside the shared debit batch (squeek-ownership.ts ONE_TIME list).
+ // - world_house_looks (migrations/0029) stores only which owned look a wallet shows; no row means the original house.
+ // - The house size is never read or written here: it comes from the wallet's agent count alone.
+-// Routes (worker/app.ts, only when WORLD_HOUSE_LOOKS is 'enabled'):
+-//   GET /api/world/house-looks       public: the look each wallet shows, for drawing the town
++// Routes (worker/app.ts, only when WORLD_HOUSE_LOOKS is 'enabled'; selling also needs WORLD_HOUSE_LOOKS_SALES and a page
++// build that can show the looks, see houseLookSales there):
++//   GET /api/world/house-looks       public: the look each wallet shows, for drawing the town, in pages (?after=)
+ //   GET /api/world/house-looks/mine  signed-in wallet: what it owns, what it shows, whether the sale is open
+ //   PUT /api/world/house-looks/mine  signed-in wallet, same origin: {look:"s3"} or {look:null} for the original
+ export const HOUSE_LOOKS_PATH='/api/world/house-looks',HOUSE_LOOKS_MINE=HOUSE_LOOKS_PATH+'/mine';
++/** Wallets in one page of the public list. The list has no upper bound: a reader follows `next` to the end. */
+ export const HOUSE_LOOKS_SHOWN_MAX=2000;
+ const PRODUCTS_JSON=JSON.stringify(HOUSE_LOOK_PRODUCTS);
+ /** A live paid order of `product` for `wallet`; the two names are SQL expressions. */
+@@ -33,11 +36,19 @@ export async function shownHouseLook(db:D1Database,wallet:string):Promise<HouseL
+   const row=await db.prepare(`SELECT s.product FROM world_house_looks s WHERE s.wallet=?1 AND ${livePaidOrder('s.wallet','s.product')}`).bind(wallet.toLowerCase()).first<{product:string}>();
+   return houseLookByProduct(row?.product)?.id??null;
+ }
+-/** Every wallet's shown look (still owned), newest choice first. */
++/** One page of the wallets' shown looks (still owned): the wallets after `after`, in wallet order. `next` is the value
++ *  to pass as `after` for the following page, null on the last one. The order is the wallet, the table's key, which no
++ *  write changes: a wallet that shows a look is in exactly one page however many wallets there are and whatever any
++ *  other wallet writes while a reader goes through the pages (a time order would let those writes push it out). */
++export async function shownHouseLooksPage(db:D1Database,after:string|null,limit=HOUSE_LOOKS_SHOWN_MAX):Promise<{looks:Record<string,HouseLookId>;next:string|null}>{
++  const rows=(await db.prepare(`SELECT s.wallet,s.product FROM world_house_looks s WHERE s.wallet>?1 AND ${livePaidOrder('s.wallet','s.product')} ORDER BY s.wallet LIMIT ?2`).bind(after??'',limit+1).all<{wallet:string;product:string}>()).results;
++  const page=rows.slice(0,limit),looks:Record<string,HouseLookId>={};for(const r of page){const l=houseLookByProduct(r.product);if(l)looks[r.wallet]=l.id;}
++  return {looks,next:rows.length>limit?page[page.length-1].wallet:null};
++}
++/** Every wallet's shown look (still owned): all the pages. */
+ export async function shownHouseLooks(db:D1Database):Promise<Record<string,HouseLookId>>{
+-  const rows=(await db.prepare(`SELECT s.wallet,s.product FROM world_house_looks s WHERE ${livePaidOrder('s.wallet','s.product')} ORDER BY s.updated_ms DESC,s.wallet LIMIT ?1`).bind(HOUSE_LOOKS_SHOWN_MAX).all<{wallet:string;product:string}>()).results;
+-  const out:Record<string,HouseLookId>={};for(const r of rows){const l=houseLookByProduct(r.product);if(l)out[r.wallet]=l.id;}
+-  return out;
++  const out:Record<string,HouseLookId>={};
++  for(let after:string|null=null;;){const page=await shownHouseLooksPage(db,after);Object.assign(out,page.looks);if(!page.next)return out;after=page.next;}
+ }
+ /** Show an owned look, or the original (null). False when the wallet does not own the look. One statement, so a refund
+  *  between the check and the write cannot leave an unowned look shown. */
+@@ -66,13 +77,8 @@ export function createHouseLookDelivery():GoldDeliveryProvider{
+     return {kind:'delivered',result:{status:'ok',explanation:`House look ${look.id} (${look.nameEn}). Ownership follows this paid order; it changes only how the house is drawn, never its size.`,value:true}};
+   }};
+ }
+-async function body(request:Request):Promise<Record<string,unknown>|null>{
+-  if(!/^application\/json\b/i.test(request.headers.get('content-type')??''))return null;
+-  const text=await request.text();if(text.length>BODY_LIMIT)return null;
+-  try{const v:unknown=JSON.parse(text);return v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;}catch{return null;}
+-}
+ export async function handleHouseLooks(request:Request,deps:HouseLooksDeps):Promise<Response|null>{
+-  const path=new URL(request.url).pathname;
++  const url=new URL(request.url),path=url.pathname;
+   if(path!==HOUSE_LOOKS_PATH&&path!==HOUSE_LOOKS_MINE)return null;
+   const mine=path===HOUSE_LOOKS_MINE,allowed=mine?['GET','PUT']:['GET'];
+   if(!allowed.includes(request.method))return fail(405,'METHOD_NOT_ALLOWED',{Allow:allowed.join(', ')});
+@@ -81,14 +87,16 @@ export async function handleHouseLooks(request:Request,deps:HouseLooksDeps):Prom
+     if(!db)return fail(503,'HOUSE_LOOKS_UNAVAILABLE');
+     if(!mine){
+       if(!await permit('api'))return fail(429,'RATE_LIMITED',{'Retry-After':'60'});
+-      return reply(200,{looks:await shownHouseLooks(db)},{'Cache-Control':'public, max-age=60'});
++      const after=url.searchParams.get('after');if(after!==null&&!/^0x[0-9a-f]{40}$/.test(after))return fail(400,'BAD_REQUEST');
++      return reply(200,await shownHouseLooksPage(db,after),{'Cache-Control':'public, max-age=60'});
+     }
+     if(request.method==='PUT'&&!allowedOrigin(request))return fail(403,'ORIGIN_NOT_ALLOWED');
+     if(!await permit(request.method==='PUT'?'home':'api'))return fail(429,'RATE_LIMITED',{'Retry-After':'60'});
+-    const input=request.method==='PUT'?await body(request):null;
+-    if(request.method==='PUT'&&(!input||Object.keys(input).length!==1||!(input.look===null||houseLookById(input.look))))return fail(400,'BAD_REQUEST');
+     const now=clock(),session=await readSession(request,db,now);
+     if(typeof session==='string')return fail(401,session==='none'?'AUTH_REQUIRED':session);
++    // The body is read only for a signed-in wallet, and never past BODY_LIMIT bytes (server/json-body.ts).
++    const input=request.method==='PUT'?await readJsonBody(request):null;
++    if(request.method==='PUT'&&(!input||Object.keys(input).length!==1||!(input.look===null||houseLookById(input.look))))return fail(400,'BAD_REQUEST');
+     if(request.method==='PUT'&&!await showHouseLook(db,session.address,input!.look as HouseLookId|null,now))return fail(403,'LOOK_NOT_OWNED');
+     const [owned,using,onSale]=await Promise.all([ownedHouseLooks(db,session.address),shownHouseLook(db,session.address),houseLooksOnSale(db,deps.ready===true)]);
+     return reply(200,{owned,using,onSale});
+diff --git a/server/json-body.ts b/server/json-body.ts
+new file mode 100644
+index 0000000..17c6dde
+--- /dev/null
++++ b/server/json-body.ts
+@@ -0,0 +1,13 @@
++import {BODY_LIMIT} from './auth.ts';
++/** A JSON object body of at most `limit` bytes with Content-Type application/json, else null. The rule of the sign-in
++ *  routes' own reader (server/auth.ts readJson): a larger Content-Length is refused unread, the stream is cancelled at
++ *  the first chunk that passes the limit, the limit counts bytes, and the bytes must be valid UTF-8. Callers read the
++ *  body only after the session check, so a request without a sign-in is answered without reading any of it. */
++export async function readJsonBody(request:Request,limit=BODY_LIMIT):Promise<Record<string,unknown>|null>{
++  if(!/^application\/json\s*(;|$)/i.test(request.headers.get('content-type')??''))return null;
++  if(Number(request.headers.get('content-length'))>limit||!request.body)return null;
++  const reader=request.body.getReader(),chunks:Uint8Array[]=[];let size=0;
++  for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>limit){await reader.cancel().catch(()=>{});return null;}chunks.push(value);}
++  const bytes=new Uint8Array(size);let at=0;for(const c of chunks){bytes.set(c,at);at+=c.byteLength;}
++  try{const v:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));return v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null;}catch{return null;}
++}
+diff --git a/src/world/WorldApp.tsx b/src/world/WorldApp.tsx
+index c76f915..71babbe 100644
+--- a/src/world/WorldApp.tsx
++++ b/src/world/WorldApp.tsx
+@@ -39,6 +39,7 @@ import {LanguageProvider,useWorldText} from './i18n.tsx';
+ import {startPoll,startWorldPoll,worldReadResult,showLoading} from './cadence.ts';
+ import {SourceRows,Feed} from './SourceNotes.tsx';
+ import {MiniMap} from './MiniMap.tsx';
++import {HALLS_STAND,ZONE_TRIP,type ZoneId} from './mapZones.ts';
+ import {HudPocket} from './HudPocket.tsx';
+ import {WalletBalanceHud} from './WalletBalanceHud.tsx';
+ import {MemberBalancesContext,useMemberBalances} from './useMemberBalances.ts';
+@@ -119,7 +120,7 @@ function DistrictTabs({id}:{id:DistrictId}){
+ 
+ /** The HUD boxes over the canvas (CSS px from its top-left): the opening frame keeps its goals clear of them (overview.ts
+  *  frameFor). */
+-const HUD_BOXES='.world-title h1,.title-pills,.market-pocket,.wallet-balance-hud,.network-pocket,.hud-pocket,.minimap,.top-controls,.world-tools,.view-mode-state,.zoom-tools,.touch-stick,.first-run,.pepe-chat';
++const HUD_BOXES='.world-title h1,.title-pills,.market-pocket,.wallet-balance-hud,.network-pocket,.hud-pocket,.minimap,.minimap-dock,.top-controls,.world-tools,.view-mode-state,.zoom-tools,.touch-stick,.first-run,.pepe-chat';
+ function hudRects(host:HTMLElement):Rect[]{
+   const o=host.getBoundingClientRect();
+   return [...(host.closest('main')??document).querySelectorAll<HTMLElement>(HUD_BOXES)].filter(e=>getComputedStyle(e).visibility!=='hidden').map(e=>e.getBoundingClientRect())
+@@ -209,7 +210,7 @@ function WorldContent(){
+   const captureSelfie=useCallback((options:SelfieOptions)=>scene.current?.captureSelfie(options)??Promise.reject(new Error('SELFIE_UNAVAILABLE')),[]);
+   const root=useRef<HTMLElement>(null),refreshRef=useRef<()=>void>(()=>{}),selectedCallback=useRef<(s:Selection,travel?:boolean)=>void>(()=>{});
+   // The drawer open now (an explicit travel's arrival opens its own only if none opened meanwhile), and the checklist's go.
+-  const drawerNow=useRef<Drawer>(null),goPlace=useRef<(id:PlaceId)=>void>(()=>{});
++  const drawerNow=useRef<Drawer>(null),goPlace=useRef<(id:PlaceId)=>void>(()=>{}),zoneGo=useRef<(id:ZoneId)=>void>(()=>{});
+   // Player pose for the minimap and the full map, pushed by the scene each frame it moves (no React re-render).
+   const pose=useMemo(()=>new PoseChannel(),[]);
+   // Screen points of the player (and later the beacons) for the DOM marks, projected by the scene after each render.
+@@ -262,7 +263,7 @@ function WorldContent(){
+   const openLibrary=useCallback(()=>{setInventory(false);setDrawer(null);setMini(false);setSelfie(false);setAvatar(false);setResearch(false);setGame(false);setGold(false);setEconomy(false);collapse();setLibrary(true);},[collapse]);
+   const openGallery=useCallback(()=>{setInventory(false);setDrawer(null);setMini(false);setSelfie(false);setAvatar(false);setResearch(false);setLibrary(false);setGame(false);setGold(false);setEconomy(false);collapse();setGallery(true);},[collapse]);
+   const openGame=useCallback(()=>{setInventory(false);setDrawer(null);setMini(false);setSelfie(false);setAvatar(false);setResearch(false);setLibrary(false);setGold(false);setEconomy(false);collapse();setGame(true);},[collapse]);
+-  const onGo=useCallback((id:PlaceId)=>goPlace.current(id),[]);
++  const onGo=useCallback((id:PlaceId)=>goPlace.current(id),[]),onZone=useCallback((id:ZoneId)=>zoneGo.current(id),[]);
+   /** Fireworks and a peal for a hundred agents online, and the text that says so (it stays for 14 s). */
+   const celebrate=useCallback((hundred:number,kind:CelebrationKind='live')=>{scene.current?.celebrate(hundred);setCelebration({hundred,kind});},[]);
+   useEffect(()=>{if(celebration===null)return;const timer=setTimeout(()=>setCelebration(null),14000);return()=>clearTimeout(timer);},[celebration]);
+@@ -556,6 +557,12 @@ function WorldContent(){
+   const visitFrost=()=>{scene.current?.focusFrost();setDrawer(null);setMini(false);collapse();focusWorld();visit('frost');};
+   const visitStop=(id:string)=>{const at=MAP_STOPS.find(m=>m.id===id)?.stand??MAP_CABLE.find(m=>m.id===id)?.stand;if(!at)return;scene.current?.focusPlace(at);setDrawer(null);setMini(false);collapse();focusWorld();};
+   goPlace.current=id=>{if(id==='frost')visitFrost();else travelTo(id==='observatory'?{kind:'observatory',id}:{kind:'building',id});};
++  /** A minimap zone (mapZones.ts): go there at once. No drawer opens: a zone is an area, not one building. The court and
++   *  the dock belong to the regions module, which is not part of this bundle: it takes the trip from the event. */
++  zoneGo.current=id=>{const sc=scene.current;if(!sc)return;if(id==='frost'){visitFrost();return;}
++    if(id==='court'||id==='dock'){window.dispatchEvent(new CustomEvent(ZONE_TRIP,{detail:id}));focusWorld();return;}
++    if(id==='town')sc.home();else if(id==='halls')sc.focusPlace(HALLS_STAND);else sc.focusBuilding(id==='homes'?'guardian':'chronicle',true);
++    setDrawer(null);setMini(false);collapse();focusWorld();};
+   // Frosthollow has no drawer: reaching its valley on foot is the visit too.
+   const inFrost=!!view&&inFrosthollow(view.player);
+   useEffect(()=>{if(inFrost)visit('frost');},[inFrost,visit]);
+@@ -588,7 +595,7 @@ function WorldContent(){
+     <header className="world-title"><h1>{cyber?<span className="title-name"><span className="title-imd">IMD</span><span className="title-ew"><b>Ember</b> World</span></span>:<img className="title-logo" src={publicUrl('emberevo-world-logo.svg')} alt="EmberEVO World" width="338" height="54"/>}</h1>{cyber&&<i className="title-rule" aria-hidden="true"/>}</header>
+     <div className="world-account-hud"><WalletBalanceHud state={authState} read={balances} zh={zh} onOpen={()=>{setDrawer({kind:'home'});collapse();}}/>
+     {/* 寬螢幕時連接錢包放在餘額列右邊（同一個 WalletChip、同樣的開啟動作）；其他尺寸仍在左下工具列 */}<div className="account-wallet-chip"><WalletChip state={authState} onOpen={()=>{setDrawer({kind:'home'});collapse();}}/></div>
+-    {!sceneError&&<MiniMap pose={pose} ember={ember} points={mapPoints} myHome={myHome} viewMode={godView?'god':'person'} cameraFocus={godView?view?.cameraFocus:null} onOpen={openMap}/>}
++    {!sceneError&&<MiniMap pose={pose} ember={ember} points={mapPoints} myHome={myHome} viewMode={godView?'god':'person'} cameraFocus={godView?view?.cameraFocus:null} onOpen={openMap} onZone={onZone} regions={!!Regions} blocked={!!(inside||portalOpen||selfie||avatar||opening||riding||lots||godView)}/>}
+     </div>
+     <div className="world-market-hud"><HudPocket kind="weather" label={text('市場天氣','Market weather')} value={`${night&&WEATHER_LABELS[shownWeather].icon==='☀'?'☾':WEATHER_LABELS[shownWeather].icon} ${market.quote?'$IMD $'+market.quote.priceUsd.toFixed(2):text('等待行情','Waiting for market')}`} compact={touchLayout}><section className="world-market-summary" aria-label={text('市場與網路狀態','Market and network status')}>
+     <button className="market-pocket" onClick={()=>choose({kind:'observatory',id:'observatory'})} aria-label={text('市場天氣與蜂群觀測站','Market weather & Swarm Observatory')}><span className="weather-icon" aria-hidden="true">{night&&WEATHER_LABELS[shownWeather].icon==='☀'?'☾':WEATHER_LABELS[shownWeather].icon}</span><span><small>{text('市場天氣','Market weather')}{mode==='mock'?' / Demo':''}</small><CardWeather weather={shownWeather} mood={market.mood} calm={calm} zh={zh}/><small>$IMD {market.quote?'$'+market.quote.priceUsd.toFixed(2):'—'} · {changeText(market.quote?.change24h,market.weather)} / 24h{market.state==='stale'?text(' · 快取',' · cached'):''}</small></span><span aria-hidden="true">→</span></button>
+diff --git a/src/world/houseLooksClient.ts b/src/world/houseLooksClient.ts
+index 78eba67..3ebb93b 100644
+--- a/src/world/houseLooksClient.ts
++++ b/src/world/houseLooksClient.ts
+@@ -15,8 +15,22 @@ export function parseMyLooks(body:unknown):MyLooks|null{
+   const owned=ids(b.owned),using=houseLookById(b.using)?.id??null;
+   return {owned,using:using&&owned.includes(using)?using:null,onSale:b.onSale===true};
+ }
++/** The list comes in pages (server/house-looks.ts shownHouseLooksPage); this many are followed at most. */
++export const SHOWN_PAGES_MAX=200;
++/** Every wallet's shown look: all the pages. A page that fails ends the read with what the earlier pages gave. */
+ export async function fetchShownLooks(fetcher:typeof fetch=fetch):Promise<Map<string,HouseLookId>>{
+-  try{const r=await fetcher(PATH,{headers:{accept:'application/json'}});return r.ok?parseShownLooks(await r.json()):new Map();}catch{return new Map();}
++  const out=new Map<string,HouseLookId>();
++  try{
++    for(let after:string|null=null,page=0;page<SHOWN_PAGES_MAX;page++){
++      const r=await fetcher(after?PATH+'?after='+after:PATH,{headers:{accept:'application/json'}});if(!r.ok)break;
++      const body:unknown=await r.json(),next=(body as {next?:unknown}|null)?.next;
++      for(const [wallet,look] of parseShownLooks(body))out.set(wallet,look);
++      // The cursor only moves forward: anything else from the server ends the read instead of looping.
++      if(typeof next!=='string'||!/^0x[0-9a-f]{40}$/.test(next)||(after!==null&&next<=after))break;
++      after=next;
++    }
++  }catch{/* reads never throw: the town shows what was read */}
++  return out;
+ }
+ export async function fetchMyLooks(fetcher:typeof fetch=fetch):Promise<MyLooks|null>{
+   try{const r=await fetcher(MINE,{credentials:'same-origin',headers:{accept:'application/json'}});return r.ok?parseMyLooks(await r.json()):null;}catch{return null;}
+diff --git a/tests/clone-pods.test.mjs b/tests/clone-pods.test.mjs
+index 83265d3..6b77959 100644
+--- a/tests/clone-pods.test.mjs
++++ b/tests/clone-pods.test.mjs
+@@ -7,9 +7,10 @@ import {SESSION_COOKIE,sha256} from '../server/auth.ts';
+ import {reconcileWorldGold} from '../server/world-gold.ts';
+ import {payEconomyOrderGold} from '../server/economy-ledger.ts';
+ import {runGoldServiceJobs} from '../server/world-gold-delivery.ts';
+-import {createClonePodDelivery,handleClonePods,podsHeld,podsOnSale,podsUnlocked,HOLDING_TTL_MS,PODS_PATH,CABIN_PATH} from '../server/clone-pods.ts';
++import {createClonePodDelivery,handleClonePods,podsHeld,podsOnSale,podsUnlocked,HOLDING_TTL_MS,READING_WAIT_MS,READING_MAX_AGE_MS,PODS_PATH,CABIN_PATH} from '../server/clone-pods.ts';
++import {CHAIN_TIMEOUT_MS} from '../server/ownership.ts';
+ import {CLONE_PODS,CLONE_POD_CONTRACT,clonePodById} from '../src/shared/clonePods.ts';
+-import {createWorker} from '../worker/app.ts';
++import {createWorker,clonePodSales} from '../worker/app.ts';
+ 
+ const ISSUER='https://imdember.com',TOKEN='t'.repeat(43),TOKEN_B='u'.repeat(43),EXO=clonePodById('exo'),LUX=clonePodById('lux');
+ const BALANCES=[{type:'function',name:'balanceOfBatch',stateMutability:'view',inputs:[{name:'accounts',type:'address[]'},{name:'ids',type:'uint256[]'}],outputs:[{name:'',type:'uint256[]'}]}];
+@@ -96,3 +97,97 @@ test('the Worker serves the routes only when CLONEX_PODS is enabled, and sells o
+  assert.equal((await (await get(PODS_PATH,on)).json()).onSale,false);assert.equal((await (await get(PODS_PATH,{...on,CLONEX_PODS_SALES:'enabled'})).json()).onSale,true);
+ });
+ test('the private cabins are nowhere in the public files',()=>{assert.ok(!readdirSync(new URL('../public/',import.meta.url),{recursive:true}).some(f=>/(exopod|luxpod|(^|[\\/])(5|9)(\.[0-9a-f]+)?)\.glb$/i.test(String(f))));});
++
++// ---- Swarm audit a4b6e34a (2026-12-22) ----
++const turn=()=>new Promise(done=>setImmediate(done));
++/** Counts what each limiter key is asked for; `refuse` names the keys that are over their limit. */
++function budget(f,refuse=()=>false){const spent=new Map();f.state.allow=async(scope,key)=>{if(refuse(key))return false;spent.set(key,(spent.get(key)??0)+1);return true;};return key=>spent.get(key)??0;}
++test('finding 2: requests for one wallet that arrive together share one chain read and one unit of the budget',async t=>{const f=await setup(t,{balances:{[W]:[0,0],[B]:[0,1]}});
++ const spent=budget(f),plain=f.chain.fetch;let open;const gate=new Promise(done=>{open=done;});f.chain.fetch=async(...a)=>{await gate;return plain(...a);};
++ // 180 requests of the audit's reproduction, while the first read has not answered yet.
++ const many=Array.from({length:180},(_,i)=>f.call(i%2?PODS_PATH:CABIN_PATH+'lux'));for(let i=0;i<20;i++)await turn();open();
++ const answers=await Promise.all(many);
++ assert.ok(answers.every((r,i)=>i%2?r.status===200&&r.body.checked===true&&r.body.nft.lux===false:r.status===403),'every request got the one answer');
++ assert.equal(f.chain.reads,1);assert.equal(spent('chain:clonex-pods'),1,'one unit of the shared budget');assert.equal(spent('chain:clonex-pods:'+W),1,'one unit of the wallet’s own share');
++ for(let i=0;i<5;i++)await f.call(PODS_PATH);assert.equal(f.chain.reads,1,'and the answer is reused for 30 s');
++ // Another wallet is a read of its own, with its own share.
++ assert.equal((await f.call(CABIN_PATH+'lux',{cookie:TOKEN_B})).status,200);assert.equal(f.chain.reads,2);assert.equal(spent('chain:clonex-pods'),2);assert.equal(spent('chain:clonex-pods:'+B),1);
++ // A failed read is shared too, is "not checked" for everyone who waited, and is not kept.
++ f.state.now=NOW+HOLDING_TTL_MS;f.chain.mode='http';let fail;const wall=new Promise(done=>{fail=done;});f.chain.fetch=async(...a)=>{await wall;return plain(...a);};
++ const failing=Array.from({length:12},()=>f.call(CABIN_PATH+'lux',{cookie:TOKEN_B}));for(let i=0;i<20;i++)await turn();fail();
++ assert.ok((await Promise.all(failing)).every(r=>r.status===503&&r.body.error==='OWNERSHIP_UNAVAILABLE'));assert.equal(f.chain.reads,3);
++ f.chain.mode='ok';f.chain.fetch=plain;assert.equal((await f.call(CABIN_PATH+'lux',{cookie:TOKEN_B})).status,200);assert.equal(f.chain.reads,4);
++});
++test('finding 2: a wallet past its own share is "not checked" and takes nothing from the budget the holders share',async t=>{const f=await setup(t,{balances:{[W]:[0,0],[B]:[0,1]}});
++ const spent=budget(f,key=>key==='chain:clonex-pods:'+W);
++ for(let i=0;i<30;i++){const r=await f.call(PODS_PATH);assert.deepEqual([r.status,r.body.checked,r.body.nft],[200,false,{exo:false,lux:false}]);}
++ assert.equal((await f.call(CABIN_PATH+'lux')).body.error,'OWNERSHIP_UNAVAILABLE');
++ assert.equal(f.chain.reads,0);assert.equal(spent('chain:clonex-pods'),0,'the shared budget was not touched');
++ assert.equal((await f.call(CABIN_PATH+'lux',{cookie:TOKEN_B})).status,200,'the holder is served');assert.equal(spent('chain:clonex-pods'),1);
++ // The shared budget refused: the wallet's own share was asked first, and the answer is still "not checked".
++ const g=await setup(t,{balances:{[W]:[1,1]}}),order=[];g.state.allow=async(scope,key)=>{order.push(scope+' '+key);return key!=='chain:clonex-pods';};
++ assert.equal((await g.call(CABIN_PATH+'exo')).status,503);assert.deepEqual(order,['home clonex-pods:ip:1','home chain:clonex-pods:'+W,'code chain:clonex-pods']);assert.equal(g.chain.reads,0);
++});
++test('finding 2: a read lost with its request holds a waiter only for its own bound, and is replaced once it has aged',async t=>{const f=await setup(t,{balances:{[W]:[1,0]}});
++ assert.ok(READING_WAIT_MS>CHAIN_TIMEOUT_MS&&READING_MAX_AGE_MS>READING_WAIT_MS&&READING_MAX_AGE_MS<HOLDING_TTL_MS,'a live read is never taken for a lost one');
++ const plain=f.chain.fetch;let started=0;f.chain.fetch=()=>{started++;return new Promise(()=>{});};   // never answers: its request is gone
++ void f.call(CABIN_PATH+'exo');while(!started)await turn();
++ // The clock is the test's from here; `armed` says when the waiter has set its own timer.
++ t.mock.timers.enable({apis:['setTimeout']});const mocked=globalThis.setTimeout;let armed=0,answer=null;
++ globalThis.setTimeout=(run,ms,...rest)=>{if(ms===READING_WAIT_MS)armed++;return mocked(run,ms,...rest);};
++ try{
++  void f.call(CABIN_PATH+'exo').then(r=>{answer=r;});
++  for(let i=0;i<500&&!armed;i++)await turn();assert.equal(armed,1,'the waiter set one timer of READING_WAIT_MS');
++  t.mock.timers.tick(READING_WAIT_MS-1);for(let i=0;i<20;i++)await turn();assert.equal(answer,null,'still waiting inside the bound');
++  t.mock.timers.tick(1);for(let i=0;i<500&&!answer;i++)await turn();
++ }finally{globalThis.setTimeout=mocked;t.mock.timers.reset();}
++ assert.deepEqual([answer.status,answer.body.error,answer.headers.get('retry-after')],[503,'OWNERSHIP_UNAVAILABLE','30']);assert.equal(started,1,'the waiter did not read again');
++ assert.deepEqual(f.served,[],'and "not checked" opened nothing');
++ // Once the lost read has aged, the next request starts a new one.
++ f.chain.fetch=plain;f.state.now=NOW+READING_MAX_AGE_MS;assert.equal((await f.call(CABIN_PATH+'exo')).status,200);assert.equal(f.chain.reads,1);
++});
++test('finding 2: the read is handed to the request’s waitUntil and never rejects',async t=>{const f=await setup(t,{balances:{[W]:[1,0]}});
++ for(const mode of ['ok','http']){f.chain.mode=mode;const kept=[];
++  const r=await handleClonePods(new Request(ISSUER+PODS_PATH,{headers:{cookie:SESSION_COOKIE+'='+TOKEN}}),{db:f.db,chain:f.chain,cache:new Map(),now:()=>NOW,ready:true,waitUntil:p=>kept.push(p)});
++  assert.equal((await r.json()).checked,mode==='ok');assert.equal(kept.length,1);const settled=await kept[0];assert.equal(settled instanceof Error,mode!=='ok');}
++ assert.match(readFileSync(new URL('../worker/app.ts',import.meta.url),'utf8'),/handleClonePods\(request,\{[^}]*cache:podHoldings,now,waitUntil,/);
++});
++const row=(f,product,version,patch={})=>f.db.raw.prepare('INSERT INTO world_gold_products(id,product,version,kind,title,gold,embeo,enabled,created_ms) VALUES(?,?,?,?,?,?,?,?,?)').run(product+':'+version,product,version,patch.kind??'service','x',patch.gold,patch.embeo??null,patch.enabled??1,NOW);
++const newest=(f,product)=>({...f.db.raw.prepare('SELECT version,CAST(gold AS TEXT) gold,kind,enabled FROM world_gold_products WHERE product=? ORDER BY version DESC LIMIT 1').get(product)});
++test('finding 3: a ship unlock has one price in the database, whoever writes the row; nothing can be written before the release action',async t=>{
++ const closed=await setup(t,{release:false});
++ await assert.rejects(()=>closed.admin({action:'product',product:LUX.product,kind:'service',title:'early',gold:'1',enabled:true,version:1}));
++ await assert.rejects(()=>closed.admin({action:'product',product:EXO.product,kind:'service',title:'early',gold:'600',enabled:false,version:1}));
++ assert.throws(()=>row(closed,EXO.product,1,{gold:600}),/CLONEX_POD_PRODUCT_FIXED/);
++ assert.equal(closed.db.raw.prepare("SELECT count(*) n FROM world_gold_products WHERE product LIKE 'clonex-%'").get().n,0);
++ closed.db.raw.prepare("INSERT INTO clonex_pod_release_actions(id,actor,catalogue,created_ms) VALUES('release-1','authorized-deployment','clonex-pods-1',?)").run(NOW);
++ assert.equal(await podsOnSale(closed.db,true),true,'the release action still publishes both');
++ const f=await setup(t);
++ // The audit's case: the administrator command republishes LUXPOD at 1 GOLD.
++ await assert.rejects(()=>f.admin({action:'product',product:LUX.product,kind:'service',title:'x',gold:'1',enabled:true,version:2}));
++ await assert.rejects(()=>f.admin({action:'product',product:LUX.product,kind:'service',title:'x',gold:'600',enabled:true,version:2}),undefined,'the other ship’s price is not this ship’s');
++ await assert.rejects(()=>f.admin({action:'product',product:EXO.product,kind:'topup',title:'x',gold:'600',embeo:'7',enabled:true,version:2}));
++ for(const [product,patch] of [[LUX.product,{gold:1}],[LUX.product,{gold:600}],[LUX.product,{gold:60000}],[EXO.product,{gold:6000}],[EXO.product,{gold:599}],[EXO.product,{gold:600,kind:'topup',embeo:'7'}],[EXO.product,{gold:600,embeo:'7'}],['clonex-spacepod-v1',{gold:600}],['CLONEX-EXOPOD-V1',{gold:600}],['clonex-',{gold:600}]])
++  assert.throws(()=>row(f,product,2,patch),/CLONEX_POD_PRODUCT_FIXED/,product+JSON.stringify(patch));
++ assert.deepEqual([newest(f,EXO.product),newest(f,LUX.product)],[{version:1,gold:'600',kind:'service',enabled:1},{version:1,gold:'6000',kind:'service',enabled:1}]);assert.equal(await podsOnSale(f.db,true),true);
++ for(const p of CLONE_PODS){const id=await f.quote(p.product);assert.equal(String(f.db.raw.prepare('SELECT gold FROM world_gold_links WHERE order_id=?').get(id).gold),p.gold,'quoted at the catalogue price');}
++ // Closing and reopening the sale stays possible, at the same price only.
++ await f.admin({action:'product',product:LUX.product,kind:'service',title:'closed',gold:'6000',enabled:false,version:2});
++ assert.equal(await podsOnSale(f.db,true),false);await assert.rejects(()=>f.quote(LUX.product),/PRODUCT_UNAVAILABLE/);
++ await f.admin({action:'product',product:LUX.product,kind:'service',title:'open',gold:'6000',enabled:true,version:3});assert.equal(await podsOnSale(f.db,true),true);
++ await f.admin({action:'product',product:'research',kind:'service',title:'Fixture research',gold:'4',enabled:true,version:2});
++});
++test('finding 4: the unlock is sold only while the private cabin bucket is bound',async t=>{const f=await setup(t);
++ const on={CLONEX_PODS:'enabled',CLONEX_PODS_SALES:'enabled'},bucket={get:async()=>({body:new Response('m').body,size:1})};
++ assert.equal(clonePodSales({...on,CLONEX_CABINS:bucket}),true);assert.equal(clonePodSales(on),false,'no bucket: not sold');
++ assert.equal(clonePodSales({CLONEX_PODS:'enabled',CLONEX_CABINS:bucket}),false);assert.equal(clonePodSales({CLONEX_PODS_SALES:'enabled',CLONEX_CABINS:bucket}),false);
++ // The Worker registers the delivery provider from that rule and nothing else, so quote and pay refuse the products
++ // (SERVICE_DELIVERY_UNAVAILABLE) and the page says the sale is closed.
++ const app=readFileSync(new URL('../worker/app.ts',import.meta.url),'utf8');
++ assert.match(app,/clonePodSales\(env\)\?createClonePodDelivery\(\):undefined/);assert.equal(app.match(/createClonePodDelivery\(\)/g).length,1);
++ const pass={limit:async()=>({success:true})},env={DB:f.db,ASSETS:{fetch:async()=>new Response('index')},API_LIMITER:pass,SEAT_LIMITER:pass,AUTH_LIMITER:pass,CHAIN_LIMITER:pass,ECONOMY_LIMITER:pass,ALCHEMY_API_KEY:'k'};
++ const w=createWorker({},f.chain.fetch,()=>NOW),get=(path,extra)=>w.fetch(new Request(ISSUER+path,{headers:{cookie:SESSION_COOKIE+'='+TOKEN,'cf-connecting-ip':'203.0.113.9'}}),{...env,...extra},{waitUntil(){}});
++ assert.equal((await (await get(PODS_PATH,on)).json()).onSale,false,'both settings on, bucket not bound');
++ assert.equal((await (await get(PODS_PATH,{...on,CLONEX_CABINS:bucket})).json()).onSale,true);
++ assert.equal((await (await get(PODS_PATH,{CLONEX_PODS:'enabled',CLONEX_CABINS:bucket})).json()).onSale,false);
++});
+diff --git a/tests/commons.test.mjs b/tests/commons.test.mjs
+index 3476630..afbbe1e 100644
+--- a/tests/commons.test.mjs
++++ b/tests/commons.test.mjs
+@@ -2,7 +2,7 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import {readFileSync} from 'node:fs';
+ import {fixture,W,B,NOW} from './world-gold-audit5-fixture.mjs';
+-import {SESSION_COOKIE,sha256} from '../server/auth.ts';
++import {SESSION_COOKIE,sha256,BODY_LIMIT} from '../server/auth.ts';
+ import {handleCommons,giveBrick,projectStates,bless,homeBlessings,COMMONS_PATH} from '../server/commons.ts';
+ import {TOWN_PROJECTS,BLESSINGS,BLESS_PER_DAY,taipeiDay} from '../src/shared/commons.ts';
+ 
+@@ -76,3 +76,16 @@ test('the page reads the API defensively and the two town badges follow the real
+  assert.equal(badgeState(by('C02'),none),'coming');assert.equal(badgeState(by('C02'),none,null,commonsBadges(m)),'earned');assert.equal(badgeState(by('C03'),none,null,commonsBadges(m)),'open');
+  assert.equal(badgeState(by('C03'),none,null,{joined:true,opened:true}),'earned');assert.equal(badgeState(by('C04'),none,null,{joined:true,opened:true}),'coming','C04 follows saved homes, not the town record');
+ });
++
++// Swarm audit a4b6e34a finding 5 named this route's reader as the same one: the body is read only for a signed-in
++// wallet and never past BODY_LIMIT bytes (server/json-body.ts).
++test('a write’s body is read only after the session check, and never past the limit',async t=>{const f=await setup(t);
++ const counted=(total,chunk=512)=>{let pulled=0;return {pulled:()=>pulled,stream:new ReadableStream({pull(c){if(pulled>=total){c.close();return;}const n=Math.min(chunk,total-pulled);c.enqueue(new Uint8Array(n).fill(32));pulled+=n;}},{highWaterMark:0})};};
++ const post=async(body,{cookie=TOKEN,length}={})=>(await handleCommons(new Request(ISSUER+COMMONS_PATH+'/gift',{method:'POST',duplex:'half',body:body.stream,
++   headers:{origin:ISSUER,'content-type':'application/json',...cookie?{cookie:SESSION_COOKIE+'='+cookie}:{},...length?{'content-length':String(length)}:{}}}),{db:f.db,now:()=>NOW})).status;
++ const MIB=1<<20;
++ let body=counted(8*MIB);assert.equal(await post(body,{cookie:null}),401);assert.equal(body.pulled(),0,'no sign-in: nothing is read');
++ body=counted(8*MIB);assert.equal(await post(body,{length:8*MIB}),400);assert.equal(body.pulled(),0,'a declared length over the limit is refused unread');
++ body=counted(8*MIB);assert.equal(await post(body),400);assert.ok(body.pulled()>BODY_LIMIT&&body.pulled()<=BODY_LIMIT+2048,'the stream is cancelled at the limit: '+body.pulled());
++ assert.equal((await f.call(COMMONS_PATH+'/gift',{method:'POST',body:{project:P.id}})).status,200,'an ordinary write still works');
++});
+diff --git a/tests/house-looks-store.test.mjs b/tests/house-looks-store.test.mjs
+index 6f905ff..62aa2d0 100644
+--- a/tests/house-looks-store.test.mjs
++++ b/tests/house-looks-store.test.mjs
+@@ -4,9 +4,13 @@ import {readFileSync} from 'node:fs';
+ import {fixture,W,B,NOW} from './world-gold-audit5-fixture.mjs';
+ import {SESSION_COOKIE,sha256} from '../server/auth.ts';
+ import {reconcileWorldGold} from '../server/world-gold.ts';
+-import {payEconomyOrderGold} from '../server/economy-ledger.ts';
++import {payEconomyOrderGold,createEconomyGoldChallenge} from '../server/economy-ledger.ts';
++import {privateKeyToAccount,generatePrivateKey} from 'viem/accounts';
+ import {runGoldServiceJobs} from '../server/world-gold-delivery.ts';
+-import {createHouseLookDelivery,handleHouseLooks,houseLooksOnSale,ownedHouseLooks,shownHouseLooks,HOUSE_LOOKS_PATH,HOUSE_LOOKS_MINE} from '../server/house-looks.ts';
++import {createHouseLookDelivery,handleHouseLooks,houseLooksOnSale,ownedHouseLooks,shownHouseLooks,shownHouseLooksPage,showHouseLook,HOUSE_LOOKS_PATH,HOUSE_LOOKS_MINE,HOUSE_LOOKS_SHOWN_MAX} from '../server/house-looks.ts';
++import {BODY_LIMIT} from '../server/auth.ts';
++import {createWorker,houseLookSales} from '../worker/app.ts';
++import {RELEASED_PLAY} from '../src/world/playFlags.ts';
+ import {HOUSE_LOOKS,houseLookById} from '../src/shared/houseLooks.ts';
+ 
+ const ISSUER='https://imdember.com',TOKEN='t'.repeat(43),TOKEN_B='u'.repeat(43),S3=houseLookById('s3'),S1=houseLookById('s1');
+@@ -50,7 +54,7 @@ test('only an owned look can be shown; the original is always available; others
+  assert.equal((await f.call(HOUSE_LOOKS_MINE,{method:'PUT',body:{look:'s3'}})).body.error,'LOOK_NOT_OWNED');
+  await f.buy(S3);
+  r=await f.call(HOUSE_LOOKS_MINE,{method:'PUT',body:{look:'s3'}});assert.deepEqual(r,{status:200,body:{owned:['s3'],using:'s3',onSale:true}});
+- assert.deepEqual((await f.call(HOUSE_LOOKS_PATH,{cookie:null})).body,{looks:{[W]:'s3'}});
++ assert.deepEqual((await f.call(HOUSE_LOOKS_PATH,{cookie:null})).body,{looks:{[W]:'s3'},next:null});
+  assert.equal((await f.call(HOUSE_LOOKS_MINE,{method:'PUT',body:{look:'s1'}})).status,403,'a look that was not bought');
+  assert.equal((await f.call(HOUSE_LOOKS_MINE,{method:'PUT',cookie:TOKEN_B,body:{look:'s3'}})).status,403,'another wallet cannot use it');
+  assert.deepEqual(await shownHouseLooks(f.db),{[W]:'s3'});
+@@ -75,3 +79,102 @@ test('a refunded or failed delivery no longer counts as owned, and its look stop
+  assert.deepEqual(await ownedHouseLooks(f.db,W),[]);assert.deepEqual(await shownHouseLooks(f.db),{});
+  assert.equal((await f.call(HOUSE_LOOKS_MINE)).body.using,null);
+ });
++
++// ---- Swarm audit a4b6e34a (2026-12-22) ----
++const newest=(f,product)=>({...f.db.raw.prepare('SELECT version,CAST(gold AS TEXT) gold,kind,enabled FROM world_gold_products WHERE product=? ORDER BY version DESC LIMIT 1').get(product)});
++const row=(f,product,version,patch={})=>f.db.raw.prepare('INSERT INTO world_gold_products(id,product,version,kind,title,gold,embeo,enabled,created_ms) VALUES(?,?,?,?,?,?,?,?,?)').run(product+':'+version,product,version,patch.kind??'service','x',patch.gold??6000,patch.embeo??null,patch.enabled??1,NOW);
++test('finding 3: a look has one price in the database, whoever writes the row; nothing can be written before the release action',async t=>{
++ const closed=await setup(t,{release:false});
++ // Before the release action: no row at all, not even disabled or at the catalogue price, so the action cannot be blocked.
++ await assert.rejects(()=>closed.admin({action:'product',product:S1.product,kind:'service',title:'early',gold:'1',enabled:true,version:1}));
++ await assert.rejects(()=>closed.admin({action:'product',product:S1.product,kind:'service',title:'early',gold:'6000',enabled:false,version:1}));
++ assert.throws(()=>row(closed,S1.product,1),/HOUSE_LOOK_PRODUCT_FIXED/);
++ assert.equal(closed.db.raw.prepare("SELECT count(*) n FROM world_gold_products WHERE product LIKE 'house-look-%'").get().n,0);
++ closed.db.raw.prepare("INSERT INTO house_look_release_actions(id,actor,catalogue,created_ms) VALUES('release-1','authorized-deployment','house-looks-1',?)").run(NOW);
++ assert.equal(await houseLooksOnSale(closed.db,true),true,'the release action still publishes all five');
++ const f=await setup(t);
++ // The administrator command cannot reprice a look or turn it into another kind of product.
++ await assert.rejects(()=>f.admin({action:'product',product:S3.product,kind:'service',title:'cheap',gold:'1',enabled:true,version:2}));
++ await assert.rejects(()=>f.admin({action:'product',product:S3.product,kind:'service',title:'dear',gold:'60000',enabled:true,version:2}));
++ await assert.rejects(()=>f.admin({action:'product',product:S3.product,kind:'topup',title:'pack',gold:'6000',embeo:'7',enabled:true,version:2}));
++ for(const [product,patch] of [[S3.product,{gold:1}],[S3.product,{gold:5999}],[S3.product,{gold:6000.5}],[S3.product,{gold:60000}],[S3.product,{gold:-6000}],[S3.product,{kind:'topup',embeo:'7'}],[S3.product,{embeo:'7'}],['house-look-s9-v1',{}],['HOUSE-LOOK-S3-V1',{}],['house-look-',{}]])
++  assert.throws(()=>row(f,product,2,patch),/HOUSE_LOOK_PRODUCT_FIXED/,product+JSON.stringify(patch));
++ assert.deepEqual(newest(f,S3.product),{version:1,gold:'6000',kind:'service',enabled:1});assert.equal(await houseLooksOnSale(f.db,true),true);
++ const id=await f.quote(S3.product);assert.equal(String(f.db.raw.prepare('SELECT gold FROM world_gold_links WHERE order_id=?').get(id).gold),'6000','the order is quoted at the catalogue price');
++ // Closing and reopening a sale stays possible, at the same price only.
++ await f.admin({action:'product',product:S3.product,kind:'service',title:'closed',gold:'6000',enabled:false,version:2});
++ assert.equal(await houseLooksOnSale(f.db,true),false);await assert.rejects(()=>f.quote(S3.product),/PRODUCT_UNAVAILABLE/);
++ await f.admin({action:'product',product:S3.product,kind:'service',title:'open',gold:'6000',enabled:true,version:3});
++ assert.deepEqual(newest(f,S3.product),{version:3,gold:'6000',kind:'service',enabled:1});assert.equal(await houseLooksOnSale(f.db,true),true);
++ // Other products are not touched by the rule.
++ await f.admin({action:'product',product:'research',kind:'service',title:'Fixture research',gold:'4',enabled:true,version:2});
++});
++
++/** A request body that counts the bytes pulled from it. */
++function counted(total,{text,chunk=512}={}){const bytes=text?new TextEncoder().encode(text):null,size=bytes?bytes.length:total;let pulled=0;
++ return {size,pulled:()=>pulled,stream:new ReadableStream({pull(c){if(pulled>=size){c.close();return;}const n=Math.min(chunk,size-pulled);c.enqueue(bytes?bytes.slice(pulled,pulled+n):new Uint8Array(n).fill(32));pulled+=n;}},{highWaterMark:0})};}
++test('finding 5: the body of a look change is read only for a signed-in wallet, and never past the limit in bytes',async t=>{const f=await setup(t);await f.buy(S3);
++ const put=async(body,{cookie=TOKEN,length}={})=>{const r=await handleHouseLooks(new Request(ISSUER+HOUSE_LOOKS_MINE,{method:'PUT',duplex:'half',body:body.stream,
++   headers:{origin:ISSUER,'content-type':'application/json',...cookie?{cookie:SESSION_COOKIE+'='+cookie}:{},...length?{'content-length':String(length)}:{}}}),{db:f.db,now:()=>NOW,ready:true});return r.status;};
++ const MIB=1<<20;
++ let body=counted(32*MIB);assert.equal(await put(body,{cookie:null}),401);assert.equal(body.pulled(),0,'no sign-in: nothing is read');
++ body=counted(32*MIB);assert.equal(await put(body,{cookie:'x'.repeat(43)}),401);assert.equal(body.pulled(),0,'an unknown session: nothing is read');
++ body=counted(32*MIB);assert.equal(await put(body,{length:32*MIB}),400);assert.equal(body.pulled(),0,'a declared length over the limit is refused unread');
++ body=counted(32*MIB);assert.equal(await put(body),400);assert.ok(body.pulled()>BODY_LIMIT&&body.pulled()<=BODY_LIMIT+2048,'the stream is cancelled at the limit: '+body.pulled());
++ // The limit counts bytes: 2,000 three-byte characters are 6,023 bytes (2,023 UTF-16 units) and are refused, and the
++ // duplicate key they carried does not reach the store.
++ body=counted(0,{text:'{"look":"'+'\u6f22'.repeat(2000)+'","look":null}'});assert.equal(body.size,6023);assert.equal(await put(body),400);
++ assert.equal((await f.call(HOUSE_LOOKS_MINE,{method:'PUT',body:{look:'s3'}})).body.using,'s3');
++ body=counted(0,{text:'{"look":"'+'\u6f22'.repeat(2000)+'","look":null}'});assert.equal(await put(body),400);assert.deepEqual(await shownHouseLooks(f.db),{[W]:'s3'},'the shown look is unchanged');
++ // Bytes that are not UTF-8, and a body exactly at the limit, follow the same reader.
++ const bad=new Uint8Array([123,34,108,111,111,107,34,58,34,255,34,125]),raw={stream:new Response(bad).body};assert.equal(await put(raw),400);
++ body=counted(0,{text:'{"look":null}'+' '.repeat(BODY_LIMIT-13)});assert.equal(body.size,BODY_LIMIT);assert.equal(await put(body),200);
++ body=counted(0,{text:'{"look":null}'+' '.repeat(BODY_LIMIT-12)});assert.equal(await put(body),400);
++});
++
++async function buyer(f){const account=privateKeyToAccount(generatePrivateKey()),wallet=account.address.toLowerCase();await f.topup(wallet);
++ return {wallet,buy:async look=>{const id=await f.quote(look.product,wallet),requestId=crypto.randomUUID(),ch=await createEconomyGoldChallenge(f.db,f.config,{wallet,orderId:id,requestId,origin:ISSUER,nowMs:NOW,serviceReady:true});
++  await payEconomyOrderGold(f.db,f.config,{wallet,orderId:id,requestId,signature:await account.signMessage({message:ch.message}),origin:ISSUER,nowMs:NOW,serviceReady:true});
++  await reconcileWorldGold(f.db,NOW);await runGoldServiceJobs(f.db,createHouseLookDelivery(),()=>NOW);return id;}};}
++test('finding 6: the public list comes in pages by wallet; no shown look drops out, whatever other wallets write',async t=>{const f=await setup(t);
++ await f.buy(S3);assert.equal(await showHouseLook(f.db,W,'s3',NOW),true);
++ const others=[await buyer(f),await buyer(f),await buyer(f)];for(const [i,o] of others.entries()){await o.buy(S1);assert.equal(await showHouseLook(f.db,o.wallet,'s1',NOW+1+i),true);}
++ const all=[W,...others.map(o=>o.wallet)].sort(),look=w=>w===W?'s3':'s1',pick=ws=>Object.fromEntries(ws.map(w=>[w,look(w)]));
++ assert.deepEqual(await shownHouseLooks(f.db),pick(all));
++ // Pages of two: every wallet is in exactly one page, in wallet order, and the last page says so.
++ const first=await shownHouseLooksPage(f.db,null,2);assert.deepEqual(first,{looks:pick(all.slice(0,2)),next:all[1]});
++ // Between two pages the wallets already read choose again (a newer time): the wallets not read yet are still served.
++ assert.equal(await showHouseLook(f.db,all[0],look(all[0]),NOW+500),true);assert.equal(await showHouseLook(f.db,all[1],look(all[1]),NOW+501),true);
++ const second=await shownHouseLooksPage(f.db,first.next,2);assert.deepEqual(second,{looks:pick(all.slice(2)),next:null});
++ assert.deepEqual(await shownHouseLooksPage(f.db,all[3],2),{looks:{},next:null});
++ // A list of exactly one page has no next; one wallet more than a page has.
++ assert.equal((await shownHouseLooksPage(f.db,null,4)).next,null);assert.equal((await shownHouseLooksPage(f.db,null,3)).next,all[2]);
++ assert.ok(HOUSE_LOOKS_SHOWN_MAX>=1000);
++ // The route: the first page, a page after a wallet, and only a well-formed wallet as the cursor.
++ assert.deepEqual((await f.call(HOUSE_LOOKS_PATH,{cookie:null})).body,{looks:pick(all),next:null});
++ assert.deepEqual((await f.call(HOUSE_LOOKS_PATH+'?after='+all[1],{cookie:null})).body,{looks:pick(all.slice(2)),next:null});
++ for(const after of ['','x','0x','0X'+'a'.repeat(40),all[0].toUpperCase(),all[0]+'0',"' OR 1=1 --"])assert.equal((await f.call(HOUSE_LOOKS_PATH+'?after='+encodeURIComponent(after),{cookie:null})).status,400,after);
++ // A refunded look leaves the list without disturbing the pages around it.
++ f.db.raw.prepare("UPDATE world_gold_jobs SET state='refunded' WHERE wallet=?").run(all[1]);
++ assert.deepEqual(await shownHouseLooksPage(f.db,null,2),{looks:pick([all[0],all[2]]),next:all[2]});assert.deepEqual(await shownHouseLooks(f.db),pick([all[0],all[2],all[3]]));
++});
++
++test('finding 1: a look is sold only where the page of the same build can show it, and only with the sales setting',async t=>{const f=await setup(t);
++ // The rule itself.
++ const both={WORLD_HOUSE_LOOKS:'enabled',WORLD_HOUSE_LOOKS_SALES:'enabled'};
++ assert.equal(houseLookSales(both,['houselook']),true);assert.equal(houseLookSales(both,['visit','regions']),false,'the page cannot show looks: not sold');
++ assert.equal(houseLookSales({WORLD_HOUSE_LOOKS:'enabled'},['houselook']),false,'the routes alone do not open the sale');
++ assert.equal(houseLookSales({WORLD_HOUSE_LOOKS_SALES:'enabled'},['houselook']),false);assert.equal(houseLookSales({WORLD_HOUSE_LOOKS:'1',WORLD_HOUSE_LOOKS_SALES:'enabled'},['houselook']),false);
++ assert.equal(houseLookSales(both),RELEASED_PLAY.includes('houselook'),'by default it reads the committed release list');
++ // The Worker registers the delivery provider from that rule and nothing else, so quote and pay refuse the products
++ // (SERVICE_DELIVERY_UNAVAILABLE) and the panel says the sale is closed.
++ const app=readFileSync(new URL('../worker/app.ts',import.meta.url),'utf8');
++ assert.match(app,/houseLookSales\(env\)\?createHouseLookDelivery\(\):undefined/);assert.equal(app.match(/createHouseLookDelivery\(\)/g).length,1);
++ const pass={limit:async()=>({success:true})},env={DB:f.db,ASSETS:{fetch:async()=>new Response('index')},API_LIMITER:pass,SEAT_LIMITER:pass,AUTH_LIMITER:pass,CHAIN_LIMITER:pass,ECONOMY_LIMITER:pass,ALCHEMY_API_KEY:'k'};
++ const w=createWorker({},async()=>new Response('no',{status:500}),()=>NOW),mine=async extra=>{const r=await w.fetch(new Request(ISSUER+HOUSE_LOOKS_MINE,{headers:{cookie:SESSION_COOKIE+'='+TOKEN,'cf-connecting-ip':'203.0.113.9'}}),{...env,...extra},{waitUntil(){}});return {status:r.status,onSale:r.status===200?(await r.json()).onSale:undefined};};
++ assert.notEqual((await mine({})).status,200,'routes closed without WORLD_HOUSE_LOOKS');
++ assert.deepEqual(await mine({WORLD_HOUSE_LOOKS:'enabled'}),{status:200,onSale:false});
++ assert.deepEqual(await mine(both),{status:200,onSale:RELEASED_PLAY.includes('houselook')});
++ // Today's release list has no 'houselook': with every server setting on, nothing is for sale.
++ if(!RELEASED_PLAY.includes('houselook'))assert.equal((await mine(both)).onSale,false);
++});
+diff --git a/tests/house-looks.test.mjs b/tests/house-looks.test.mjs
+index e87a5e2..4bba27d 100644
+--- a/tests/house-looks.test.mjs
++++ b/tests/house-looks.test.mjs
+@@ -19,3 +19,23 @@ test('every look ships a model and a thumbnail for every stage',()=>{
+ });
+ test('the looks stay behind a play switch',()=>assert.ok(PLAY_FLAGS.includes('houselook')));
+ test('the 2026-12-21 release keeps buying house looks off',async()=>{const {RELEASED_PLAY}=await import('../src/world/playFlags.ts');assert.ok(!RELEASED_PLAY.includes('houselook'));assert.ok(RELEASED_PLAY.includes('life'));});
++
++test('Swarm audit a4b6e34a finding 6: the town reads every page of the shown looks, and the cursor only moves forward',async()=>{
++ const {fetchShownLooks,SHOWN_PAGES_MAX}=await import('../src/world/houseLooksClient.ts');
++ const w=n=>'0x'+String(n).padStart(40,'0'),serve=pages=>{const asked=[],fetcher=async url=>{asked.push(url);const page=pages(new URL(url,'https://imdember.com').searchParams.get('after'));return page instanceof Response?page:Response.json(page);};return {asked,fetcher};};
++ let s=serve(after=>({null:{looks:{[w(1)]:'s1',[w(2)]:'s2'},next:w(2)},[w(2)]:{looks:{[w(3)]:'s3'},next:w(3)},[w(3)]:{looks:{[w(4)]:'s4'},next:null}})[after]);
++ assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1'],[w(2),'s2'],[w(3),'s3'],[w(4),'s4']]);
++ assert.deepEqual(s.asked,['/api/world/house-looks','/api/world/house-looks?after='+w(2),'/api/world/house-looks?after='+w(3)]);
++ // One page with no next (also the answer of a server from before paging): one request.
++ s=serve(()=>({looks:{[w(1)]:'s1'}}));assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1']]);assert.equal(s.asked.length,1);
++ // A cursor that stands still or goes back, or is not a wallet, ends the read with what was read.
++ for(const next of [w(2),w(1),'x','0X'+'A'.repeat(40),5,{}]){s=serve(after=>after===null?{looks:{[w(1)]:'s1'},next:w(2)}:{looks:{[w(3)]:'s3'},next});
++  assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1'],[w(3),'s3']],String(next));assert.equal(s.asked.length,2);}
++ // A page that fails or cannot be read keeps the earlier pages; closed routes (404) give an empty town list.
++ s=serve(after=>after===null?{looks:{[w(1)]:'s1'},next:w(2)}:new Response('no',{status:503}));assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1']]);
++ s=serve(after=>after===null?{looks:{[w(1)]:'s1'},next:w(2)}:new Response('not json'));assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1']]);
++ s=serve(()=>new Response('closed',{status:404}));assert.equal((await fetchShownLooks(s.fetcher)).size,0);
++ assert.equal((await fetchShownLooks(async()=>{throw Error('offline');})).size,0);
++ // A server that never ends is followed for SHOWN_PAGES_MAX pages and no further.
++ let n=0;s=serve(()=>{n++;return {looks:{[w(n)]:'s5'},next:w(n)};});assert.equal((await fetchShownLooks(s.fetcher)).size,SHOWN_PAGES_MAX);assert.equal(s.asked.length,SHOWN_PAGES_MAX);
++});
+diff --git a/worker/app.ts b/worker/app.ts
+index 35aaecd..dfabca6 100644
+--- a/worker/app.ts
++++ b/worker/app.ts
+@@ -32,6 +32,7 @@ import {Ownership,type ChainAccess} from '../server/ownership.ts';
+ import {recordPresence} from '../server/presence.ts';
+ import {mockChainFetch,parseMockOwners} from '../server/chain-mock.ts';
+ import {CHARACTER_COLLECTIONS} from '../src/world/collections.ts';
++import {RELEASED_PLAY} from '../src/world/playFlags.ts';
+ import type {D1Database} from '../server/d1.ts';
+ // Cloudflare Worker for imdember.com (entry: worker/index.ts). wrangler.jsonc routes only /api/world/* and the wallet
+ // routes (/api/auth/*, /api/me/*, /api/wallet/*) and /api/aimarket-auth/* to it (assets.run_worker_first); every other path with a file is served by
+@@ -43,11 +44,20 @@ type RateLimit={limit(options:{key:string}):Promise<{success:boolean}>};
+ /** ALCHEMY_API_KEY: a Worker secret (production only), used server-side for the seat floor and the wallet routes'
+  *  chain reads; never sent to clients. AIMARKET_BRIDGE_SECRET: separate backend-only random SSO credential, never an
+  *  owner key; absent means bridge disabled. DB: D1 for sign-in and presence. CHAIN_MOCK_OWNERS: local E2E only (loopback). */
+-export type Env={WORLD_GOLD_GRANTS?:string;WORLD_CHRONICLE?:string;WORLD_HOUSE_LOOKS?:string;CLONEX_PODS?:string;CLONEX_PODS_SALES?:string;CLONEX_CABINS?:CabinStore;WORLD_COMMONS?:string;ASSETS:AssetsBinding;API_LIMITER?:RateLimit;SEAT_LIMITER?:RateLimit;AUTH_LIMITER?:RateLimit;CHAIN_LIMITER?:RateLimit;ALCHEMY_API_KEY?:string;
++export type Env={WORLD_GOLD_GRANTS?:string;WORLD_CHRONICLE?:string;WORLD_HOUSE_LOOKS?:string;WORLD_HOUSE_LOOKS_SALES?:string;CLONEX_PODS?:string;CLONEX_PODS_SALES?:string;CLONEX_CABINS?:CabinStore;WORLD_COMMONS?:string;ASSETS:AssetsBinding;API_LIMITER?:RateLimit;SEAT_LIMITER?:RateLimit;AUTH_LIMITER?:RateLimit;CHAIN_LIMITER?:RateLimit;ALCHEMY_API_KEY?:string;
+   DB?:D1Database;CHAIN_MOCK_OWNERS?:string;AIMARKET_BRIDGE_SECRET?:string;CELESTAO_BRIDGE_SECRET?:string;CELESTAO_DELIVERY_SECRET?:string;CELESTAO_PAID_ENABLED?:string;SQUEEK_SALES_ENABLED?:string;SQUEEK_SUBJECT_KEY?:string;ECONOMY_LIMITER?:RateLimit;ECONOMY_CHAIN_LIMITER?:RateLimit;BRIDGE_LIMITER?:RateLimit};
+ export type Context={waitUntil(promise:Promise<unknown>):void};
+ /** The research server's and Celestao's per-request session checks ('aimarket:session:*', 'celestao:session:*') get their own, larger budget (wrangler.jsonc
+  *  BRIDGE_LIMITER) when it is bound; every other bridge key, and local runs without it, keep AUTH_LIMITER. */
++/** House looks are sold only when the routes are on, the sales setting is on, and the page built from this same commit
++ *  shows and applies looks ('houselook' in RELEASED_PLAY, src/world/playFlags.ts): the Worker and the page ship together,
++ *  so a look cannot be paid for in a release whose page cannot draw it or let its owner choose it. */
++export const houseLookSales=(env:Pick<Env,'WORLD_HOUSE_LOOKS'|'WORLD_HOUSE_LOOKS_SALES'>,released:readonly string[]=RELEASED_PLAY)=>
++  env.WORLD_HOUSE_LOOKS==='enabled'&&env.WORLD_HOUSE_LOOKS_SALES==='enabled'&&released.includes('houselook');
++/** A ship unlock is sold only when the routes and the sales setting are on and the private cabin bucket is bound: what
++ *  the unlock pays for must be servable in the deployment that takes the payment. */
++export const clonePodSales=(env:Pick<Env,'CLONEX_PODS'|'CLONEX_PODS_SALES'|'CLONEX_CABINS'>)=>
++  env.CLONEX_PODS==='enabled'&&env.CLONEX_PODS_SALES==='enabled'&&!!env.CLONEX_CABINS;
+ export const authBudget=(env:Env,key:string):RateLimit|undefined=>(key.startsWith('aimarket:session:')||key.startsWith('celestao:session:'))&&env.BRIDGE_LIMITER?env.BRIDGE_LIMITER:env.AUTH_LIMITER;
+ 
+ export const USER_AGENT='imdember-world/1.0 (+https://imdember.com)';
+@@ -163,7 +173,7 @@ export type EconomyWorkerDeps={config:()=>Promise<EconomyConfig|null>;rpc?:(env:
+ export function createWorker(gateway:ReadGateway,chainFetch:typeof fetch=upstreamFetch,now:()=>number=Date.now,collections=CHARACTER_COLLECTIONS,
+   edgeCache:()=>EdgeCache|undefined=defaultCache,economy:EconomyWorkerDeps={config:reviewedEconomyConfig}) {
+   const ownership=new Ownership(gateway,collections),noCode=new Map<string,number>(),podHoldings:HoldingCache=new Map();   // per isolate (server/auth.ts NoCodeCache)
+-  const deliveryFor=(env:Env)=>economy.delivery??combineGoldProviders(createAIMarketDelivery(env.AIMARKET_BRIDGE_SECRET,chainFetch,now),createCelestaoDelivery(env.DB,env.CELESTAO_DELIVERY_SECRET,chainFetch,now),createResearchPassDelivery(),env.SQUEEK_SALES_ENABLED==='1'?createSqueekDelivery():undefined,env.WORLD_HOUSE_LOOKS==='enabled'?createHouseLookDelivery():undefined,env.CLONEX_PODS==='enabled'&&env.CLONEX_PODS_SALES==='enabled'?createClonePodDelivery():undefined);
++  const deliveryFor=(env:Env)=>economy.delivery??combineGoldProviders(createAIMarketDelivery(env.AIMARKET_BRIDGE_SECRET,chainFetch,now),createCelestaoDelivery(env.DB,env.CELESTAO_DELIVERY_SECRET,chainFetch,now),createResearchPassDelivery(),env.SQUEEK_SALES_ENABLED==='1'?createSqueekDelivery():undefined,houseLookSales(env)?createHouseLookDelivery():undefined,clonePodSales(env)?createClonePodDelivery():undefined);
+   /** The economy RPC under ECONOMY_CHAIN_LIMITER (the finalized indexer's key). */
+   const economyRpc=(env:Env,key:'economy:rpc'):EconomyRpc=>{
+     const base=economy.rpc?.(env)??createEconomyRpc({key:env.ALCHEMY_API_KEY||undefined,fetch:chainFetch});
+@@ -240,14 +250,14 @@ export function createWorker(gateway:ReadGateway,chainFetch:typeof fetch=upstrea
+       // Staking transparency page and sealed-miner badge: public, read-only totals from the finalized economy ledger.
+       const stakingLedger=await handleStakingLedger(request,{db:env.DB,config:economy.config,now,allow:()=>allow('home','staking-ledger:'+rateLimitKey(ip))});
+       if(stakingLedger)return stakingLedger;
+-      // Paid house looks (2026-12-20, server/house-looks.ts): closed unless WORLD_HOUSE_LOOKS is 'enabled'.
++      // Paid house looks (2026-12-20, server/house-looks.ts): closed unless WORLD_HOUSE_LOOKS is 'enabled'; buying one also needs houseLookSales.
+       if(env.WORLD_HOUSE_LOOKS==='enabled'){
+         const looks=await handleHouseLooks(request,{db:env.DB,now,ready:deliveryFor(env)?.products?.some(p=>p.startsWith('house-look-'))===true,client:rateLimitKey(ip),allow:(scope,key)=>allow(scope,key)});
+         if(looks)return looks;
+       }
+-      // CloneX 03 and 04 (2026-12-23, server/clone-pods.ts): closed unless CLONEX_PODS is 'enabled'; the GOLD unlock also needs CLONEX_PODS_SALES.
++      // CloneX 03 and 04 (2026-12-23, server/clone-pods.ts): closed unless CLONEX_PODS is 'enabled'; the GOLD unlock also needs clonePodSales.
+       if(env.CLONEX_PODS==='enabled'){
+-        const pods=await handleClonePods(request,{db:env.DB,cabins:env.CLONEX_CABINS,chain:chainAccess(request,env,chainFetch),cache:podHoldings,now,
++        const pods=await handleClonePods(request,{db:env.DB,cabins:env.CLONEX_CABINS,chain:chainAccess(request,env,chainFetch),cache:podHoldings,now,waitUntil,
+           ready:deliveryFor(env)?.products?.some(p=>p.startsWith('clonex-'))===true,client:rateLimitKey(ip),allow:(scope,key)=>allow(scope,key)});
+         if(pods)return pods;
+       }

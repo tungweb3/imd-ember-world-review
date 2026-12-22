@@ -1,0 +1,50 @@
+World source 86c3434a3d25f51175a15e4935a2d36fc89a2db5
+Full suite on these exact file contents:
+ℹ tests 4085
+ℹ pass 4080
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 5
+ℹ todo 0
+tsc --noEmit: 0 errors. Wallet lock: 70 files match the audited version; none changed since b859ce3.
+
+Removal checks (the finding number, then one guard removed at a time on a second checkout of the fix commit; the number
+is how many of the 38 tests in tests/clone-pods, house-looks-store, house-looks and commons then fail; 0 fail before):
+1  houseLookSales no longer asks whether the page build shows looks 1 fail
+1  houseLookSales no longer needs WORLD_HOUSE_LOOKS_SALES      1 fail
+2  requests for one wallet no longer wait for the read in flight 2 fail
+2  the per-wallet share is not asked                           2 fail
+2  a waiter has no bound of its own                            1 fail
+2  a lost read is never replaced                               1 fail
+2  the read is not handed to waitUntil                         1 fail
+3  0029 without the product rule                               1 fail
+3  0029 rule without the price                                 1 fail
+3  0029 rule without "after the release action"                1 fail
+3  0030 without the product rule                               1 fail
+3  0030 rule with one price for both ships                     1 fail
+3  0030 rule without "after the release action"                1 fail
+4  clonePodSales no longer needs the bucket                    1 fail
+5  the reader does not stop at the limit                       2 fail
+5  the reader ignores Content-Length                           2 fail
+5  house looks: the body is read before the session check      1 fail
+5  commons: the body is read before the session check          1 fail
+6  the server answers one page only                            1 fail
+6  the pages are in time order again                           1 fail
+6  the page reads only the first page                          1 fail
+6  the page follows a cursor that goes back                    1 fail
+
+Migrations on a local D1 (wrangler d1 migrations apply imd-world --local, a throwaway directory; production untouched):
+0001 to 0030 applied. Then, with wrangler d1 execute --local:
+- a clonex-luxpod-v1 row at 1 GOLD before the release action: CLONEX_POD_PRODUCT_FIXED
+- both release actions: accepted; 2 ship rows (600, 6000) and 5 look rows (6000) exist
+- clonex-luxpod-v1 version 2 at 1 GOLD: CLONEX_POD_PRODUCT_FIXED; house-look-s2-v1 version 2 at 1 GOLD: HOUSE_LOOK_PRODUCT_FIXED
+- clonex-luxpod-v1 version 2 at 6000 GOLD, enabled 0 (closing the sale): accepted
+- a second ship release action: CLONEX_POD_RELEASE_BASELINE_CHANGED
+
+Production database, read only (SELECT), 2026-12-23: newest applied migration 0028_town_commons.sql; none of
+world_house_looks, house_look_release_actions, clonex_pod_release_actions exists; no house-look-% or clonex-% product.
+
+Private bucket, 2026-12-23: clonex-cabins created in the IMD account; public r2.dev access disabled, no custom domain.
+clonex/exopod.glb (11,042,752 bytes) and clonex/luxpod.glb (10,646,888 bytes) uploaded, downloaded again and compared by
+SHA-256: identical. An anonymous request to the bucket's S3 address answers 400. wrangler deploy --dry-run on this commit
+lists env.CLONEX_CABINS (clonex-cabins) as an R2 bucket binding. Nothing was deployed.

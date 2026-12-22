@@ -1,8 +1,10 @@
 # IMD Ember World — selected-source review
 
-**Current: [Submission34](Submission34/README.md) — review before launch: CloneX ship pass (NFT or GOLD) and GOLD house looks (World `b859ce3`, not deployed).**
+**Current: [Submission35](Submission35/README.md) — second review before launch: fixes for the six findings of audit a4b6e34a (World `86c3434`, not deployed).**
 
-Read [Submission34/AUDIT_REQUEST.md](Submission34/AUDIT_REQUEST.md) first.
+Read [Submission35/AUDIT_REQUEST.md](Submission35/AUDIT_REQUEST.md) first.
+
+**Previous: [Submission34](Submission34/README.md) — review before launch: CloneX ship pass (NFT or GOLD) and GOLD house looks (World `b859ce3`, not deployed).**
 
 **Previous: [Submission33](Submission33/README.md) — fixes for audit 88a680a7: Celestao paid-run polling and wait text (live), wider Workers fetch guard and 3xx tests (World `7672dc5`, Celestao `2b5f1c2`).**
 
