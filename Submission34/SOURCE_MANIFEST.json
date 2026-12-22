@@ -1,0 +1,696 @@
+{
+ "schema": "imd-ember-world-review-selected-source/v1",
+ "submission": 34,
+ "privateBase": "7672dc5",
+ "privateSource": "b859ce3bf0c0a08b2e6d2d012ad9e7cb51ffa48f",
+ "files": [
+  {
+   "path": "src/shared/clonePods.ts",
+   "role": "review",
+   "status": "A",
+   "bytes": 1499,
+   "sha256": "cd535fecf9c92278464fb3dad28bc9764257d1f06c2cece527c4eafb36efe984",
+   "blob": "c0e8c53d99186aaeba8550c54e0346895672240f"
+  },
+  {
+   "path": "server/clone-pods.ts",
+   "role": "review",
+   "status": "A",
+   "bytes": 8439,
+   "sha256": "13683ca04f752922a97032b0449fce626096010affa5377de20dea90462dd8bc",
+   "blob": "c49274a1c72633ffecfd7651777994992cc6035e"
+  },
+  {
+   "path": "migrations/0030_clonex_pods.sql",
+   "role": "review",
+   "status": "A",
+   "bytes": 1730,
+   "sha256": "e0ff89170efbb1fb53e0350a460938787a1b1b6eaadb753db6f111dea6a5c099",
+   "blob": "8442c53e3cc346ec8a980e9e115ff9df64ad6b20"
+  },
+  {
+   "path": "tests/clone-pods.test.mjs",
+   "role": "review",
+   "status": "A",
+   "bytes": 11591,
+   "sha256": "ff2c05ef96b4696d146963b7d4253dcffeb7596abe5045fca19f49b4205ee6d3",
+   "blob": "83265d3e1165c086dc9d117b99ad4ac1364955de"
+  },
+  {
+   "path": "tools/clonex-lite/visitor.js",
+   "role": "review",
+   "status": "A",
+   "bytes": 3051,
+   "sha256": "94a950766007dd8c25759bc19cf69389ac479f8f62aad903d3b37e6f66450ebb",
+   "blob": "206a264e0fdf973c9e34d9061a0bed6a63fd5130"
+  },
+  {
+   "path": "tools/clonex-lite/assets.js",
+   "role": "review",
+   "status": "A",
+   "bytes": 3805,
+   "sha256": "1f3dde9bb6e67ab679364db6f6dc756b76cdbf454ecc4d0813d3fbc20c673528",
+   "blob": "877dfc92f4e7107f5784c4b0cb5d564eb9a1b77b"
+  },
+  {
+   "path": "tools/clonex-lite/nearby.js",
+   "role": "review",
+   "status": "A",
+   "bytes": 925,
+   "sha256": "d06fdbdfe73e5841b60b40b13979d80005b3faa797ecc6c9f3a06a8cdc150551",
+   "blob": "7dbf620806630cafa9b99138a3b58ad43f7a03b8"
+  },
+  {
+   "path": "tools/clonex-lite/roam.js",
+   "role": "review",
+   "status": "A",
+   "bytes": 21889,
+   "sha256": "cf52cafe186cb1c596119485fbde6c30af0eb631f6be7ae9ed878bb9401657f2",
+   "blob": "5c8ab8149fce329423c5958710546f2b4432fd22"
+  },
+  {
+   "path": "tests/clonex-page.test.mjs",
+   "role": "review",
+   "status": "A",
+   "bytes": 2264,
+   "sha256": "08226006742113932b507ebfb1380c3697a4672a6db2e53dd070690749a798df",
+   "blob": "6b285d6f628e68a5f5ee6d8ac684c334bc6a21a8"
+  },
+  {
+   "path": "src/shared/houseLooks.ts",
+   "role": "review",
+   "status": "A",
+   "bytes": 3005,
+   "sha256": "2af82d2309119b0cc7cbbd36eb391cb242933bca5484705e247fc9665a02ee2c",
+   "blob": "6a0e0bee207cf467cae39f076e175071b2ecfe24"
+  },
+  {
+   "path": "server/house-looks.ts",
+   "role": "review",
+   "status": "A",
+   "bytes": 8418,
+   "sha256": "578a996973f455b1bd72285eee9ea9a33650270a681c20cf59538987f3692db7",
+   "blob": "3f46b1c295640002d9b15822dc8a232a7f34a386"
+  },
+  {
+   "path": "migrations/0029_house_looks.sql",
+   "role": "review",
+   "status": "A",
+   "bytes": 2604,
+   "sha256": "78901cb3f07b9ad84ad88dbb711a4cc09cd48dbfe7817cf7f5bef7c9315c8a7d",
+   "blob": "e3c9b16d125514ca6662608ad8d4eed8e6f9ab6b"
+  },
+  {
+   "path": "src/world/HouseLooks.tsx",
+   "role": "review",
+   "status": "A",
+   "bytes": 5815,
+   "sha256": "d173b322a394aedec65884485552726aaab61645365f18cf3396be9544fae686",
+   "blob": "dfd206e38d4fc45469b8694f1e932de6e6ccd5de"
+  },
+  {
+   "path": "src/world/houseLooksClient.ts",
+   "role": "review",
+   "status": "A",
+   "bytes": 2265,
+   "sha256": "83c12a9c46b16a32876f7a7e5295c64c8263b7b782287ebaf2087dac343338e1",
+   "blob": "78eba67c0599d5f07a28074eee63ede0076cb8a0"
+  },
+  {
+   "path": "src/world/playFlags.ts",
+   "role": "review",
+   "status": "A",
+   "bytes": 1869,
+   "sha256": "9af7dba34ff71ec35a554f2c0aa19e885fa7504e7983ba743c384f8f5323d734",
+   "blob": "15572f01e12b2c9ef2c262d3c4be3a962183f31a"
+  },
+  {
+   "path": "tests/house-looks-store.test.mjs",
+   "role": "review",
+   "status": "A",
+   "bytes": 6883,
+   "sha256": "e16fd6e4d871d0f4e7a264a7514290c0d258772025b54689726d892c2b38bde9",
+   "blob": "6f905ff33d739f27c3529391355c803722bbd23a"
+  },
+  {
+   "path": "server/squeek-ownership.ts",
+   "role": "review",
+   "status": "M",
+   "bytes": 1763,
+   "sha256": "c7f371aa24fd5861158156877eb36469ec50d799428231921e3cdc77ec4a233b",
+   "blob": "9414df976ac9a04d23e751325ced449f73789ebd"
+  },
+  {
+   "path": "server/world-gold-result.ts",
+   "role": "review",
+   "status": "M",
+   "bytes": 6244,
+   "sha256": "05e9dd17d4e3796a8b68ff9f550296464b9d201372bf3e0038ad7b3901d79b4a",
+   "blob": "a8094657df7650efc50da0d6767270b6db7c0667"
+  },
+  {
+   "path": "worker/app.ts",
+   "role": "review",
+   "status": "M",
+   "bytes": 29558,
+   "sha256": "009be5ea5f87001337e26863b6d2fcf96726538686de31f487959c8a6d3fda65",
+   "blob": "35aaecd3b4a947c778389f47debc1985a1b028ea"
+  },
+  {
+   "path": "server/staking-ledger.ts",
+   "role": "live, imported by the Worker",
+   "status": "A",
+   "bytes": 6115,
+   "sha256": "b8f92ae51ffdba34e2204cabe665e2123c3bfc0ebdd5e815c1612c353c5e965f",
+   "blob": "57fb98e5705960c1002f5f12e006a99da056f373"
+  },
+  {
+   "path": "server/chronicle.ts",
+   "role": "live, imported by the Worker",
+   "status": "A",
+   "bytes": 13802,
+   "sha256": "20979d877970e99c9d61cc7e1763e5d8034a843fdfff69292b32ca86c76c9514",
+   "blob": "6081fee789ace93c0ee5cbc2dd86ab9535139753"
+  },
+  {
+   "path": "server/commons.ts",
+   "role": "live, imported by the Worker",
+   "status": "A",
+   "bytes": 7723,
+   "sha256": "16a253ad9e69a6574e19c463b353801103f1c237676c56443d9258ee0bd76f54",
+   "blob": "b0016c52e26636357b6c9e9036719b21cf3a536c"
+  },
+  {
+   "path": "src/shared/commons.ts",
+   "role": "live, imported by the Worker",
+   "status": "A",
+   "bytes": 1504,
+   "sha256": "5a96e3144d81ae9a7e0896b4aae0d8924ed0c0f4a3a09aacafded5c45151edf4",
+   "blob": "986baa84beed9985b2250ec5241559d2cc36043a"
+  },
+  {
+   "path": "server/auth.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 75133,
+   "sha256": "d674e6248b9d81faa9b5e455a97e0d7a69fdcd812696f6bf4a416899c717a4dd",
+   "blob": "676ab7451a82da917376c754c6e66f4a0e89d955"
+  },
+  {
+   "path": "server/ownership.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 34295,
+   "sha256": "30b8447d4599f4a1db8e8e149a284a253b67d62094befcd10e0df3b095644c72",
+   "blob": "ddc9deebec35cb317ecfdb4c2fbddf3b923ee0e1"
+  },
+  {
+   "path": "server/world-api.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 5818,
+   "sha256": "eb982d751564c6946a20f7a0c434a634ad60501baf3f190fd2a2e82fbca79669",
+   "blob": "f22d87875f886b7f4500d9ce5aaab9fa4ccbf146"
+  },
+  {
+   "path": "src/world/houseSize.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 547,
+   "sha256": "86911f567f77cf9a01ce75147af7541bf016610f41251e155154547dfebb8aa8",
+   "blob": "f1315d1d313d9163379677913a4b8d078c5f7444"
+  },
+  {
+   "path": "tests/aimarket-delivery.test.mjs",
+   "role": "context",
+   "status": "M",
+   "bytes": 6154,
+   "sha256": "ca32e977b884d95a3c9512567d68e3ed789e6916909491d96ff21daa411d52aa",
+   "blob": "50ae3937c30b56937c00b8e331948c3e278573d0"
+  },
+  {
+   "path": "tests/celestao-checkout.test.mjs",
+   "role": "context",
+   "status": "M",
+   "bytes": 18088,
+   "sha256": "bb1fad9c51510fe808d0c4287a95392f0c5b031052af6f7360ecc32fe852439b",
+   "blob": "74754c976e2cabc2929499d5b108341bc3152524"
+  },
+  {
+   "path": "tests/celestao-home-prices.test.mjs",
+   "role": "context",
+   "status": "M",
+   "bytes": 7973,
+   "sha256": "b49ef81fe49f9507b6877efdcfbe69d5c21e88487b4fb2f4c4d6027bd57ae219",
+   "blob": "f2ab01b88a6ee37eeb7971d36fa6199f75380ee5"
+  },
+  {
+   "path": "tests/worker-fetch-redirect.test.mjs",
+   "role": "context",
+   "status": "M",
+   "bytes": 720,
+   "sha256": "0555df111d35e92a10f32a75d9c6d0b7dcec475faf19782963c31138102ab8a3",
+   "blob": "0ea9008c9dd1faee9aa8dbdc3c2115ec370805ce"
+  },
+  {
+   "path": "security/wallet-lock.json",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 11093,
+   "sha256": "9c236d4a76e42f3c6c839264410e6b16a116ee13789cc58ea52768214ca15838",
+   "blob": "e3b48068de7c8156c5dd8d8490321b8dc2c78155"
+  },
+  {
+   "path": "server/aimarket-delivery.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 5719,
+   "sha256": "19d2997fb96188df4a16b6280924f529f2a88380526dbf7341964ce555530750",
+   "blob": "26d78edc0013d3b49d66856b7721560fac787024"
+  },
+  {
+   "path": "server/celestao-delivery.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 3446,
+   "sha256": "ecee31f3715b843308d5ecce581e4748bcb8f3f2feed094421efbc72286f30a8",
+   "blob": "bc1466ed67abea3b62736fd674e6122737e3a9a9"
+  },
+  {
+   "path": "src/world/WorldApp.tsx",
+   "role": "context",
+   "status": "M",
+   "bytes": 100565,
+   "sha256": "5b9f191d05ffad630f35988d6a84771812fee38a627dd7842c0b462449811386",
+   "blob": "c76f9154647455da161ac1c7cd68b3d726edaf7d"
+  },
+  {
+   "path": "tests/world-library-cover.test.mjs",
+   "role": "context",
+   "status": "M",
+   "bytes": 12866,
+   "sha256": "06bc2f6b643587f908fb9c84ab029b57761709773c97314e462ffd7769f67559",
+   "blob": "79aff6e73d2b3434669b8857589a495337fcb081"
+  },
+  {
+   "path": "server/squeek-store.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 26277,
+   "sha256": "cad8a7baefaadd686582167d6bea47b09c263f7f59fab8b195b61b228125e5f6",
+   "blob": "274b1de3177e7ec4fc3932143eb53795b9b96c41"
+  },
+  {
+   "path": "tests/squeek-store.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 31375,
+   "sha256": "cc1025f8cc315d831825e1c560a922a7ed313ea47ed776b1a0f78778ea43cb1b",
+   "blob": "0407e5a0040c0aadabf535ec9f6cd926073d2559"
+  },
+  {
+   "path": "src/world/SqueekCheckout.tsx",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 9153,
+   "sha256": "65a7b739a7cdf41865338db3a00e1d8b2b5566f87ee23a22189fbc412909de16",
+   "blob": "bfbe50e48129db916a2ffc7904e38c748b0b98d9"
+  },
+  {
+   "path": "src/world/SqueekConnect.tsx",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 4337,
+   "sha256": "1e1f4886cc617c671b151a698d74d26c70740559fcff077a52b9c6cc34e963ac",
+   "blob": "5fb01aafae55a6d86bacab8117adcdfa0a99ec19"
+  },
+  {
+   "path": "server/world-gold.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 39801,
+   "sha256": "fb5e3a06da05b6a1bb1e3a8fced644ec6ad22306ca4546fa9f5e38c031ef7d46",
+   "masked": true
+  },
+  {
+   "path": "src/world/WorldGoldPanel.tsx",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 32433,
+   "sha256": "c3d8416491209cd4e902a60803daeaa82139473dbbb9ea34bba63f193d691f79",
+   "blob": "9ee7a01203f1dccceb34dfaf0de961d4e583a93e"
+  },
+  {
+   "path": "src/world/goldPurchaseRules.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 7182,
+   "sha256": "4e092ec63995889ec6093bfc1d1a0b198bb6cdb6dfe608fcb9e9b9bd5f6a4907",
+   "blob": "3369ac24eea341da6b7c076a6844ea621afc4a84"
+  },
+  {
+   "path": "migrations/0025_squeek_store.sql",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 3706,
+   "sha256": "50d680426040a9b1de7a28d5154ce38a7bfecd826d3d7218dc8d967ab8d26461",
+   "blob": "849823b74dcb46a418a5420ff0b1e9157e1b81ae"
+  },
+  {
+   "path": "server/economy-ledger.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 41631,
+   "sha256": "8a031f2ef2682fa1857adf4bce82d4b83a7c7ed4aa3a8093e73ad47ab54f0337",
+   "blob": "2ecce1dad031bab8ba12e914940947e167f6e2fb"
+  },
+  {
+   "path": "src/main.tsx",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 2949,
+   "sha256": "73dadf109c6e14b7950caf09c3c1a8868d57b904da30c2a01671030ff8a1ee9d",
+   "blob": "7c377f30d58b7ec9c15a4143c7a68774732d47d8"
+  },
+  {
+   "path": "src/shared/squeekCatalog.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 2415,
+   "sha256": "f60619fe403b61fd1166a5b68243974c967134f987fb08310cd759ecdc03a533",
+   "blob": "708c167eac694e993de6e0f76e9289c69c9f24fb"
+  },
+  {
+   "path": "src/world/GoldGuide.tsx",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 3442,
+   "sha256": "22ccf3816a9943198fc9d8fe96646ee7a9ced502e787e8903608dbb834815982",
+   "blob": "4f15abaafa1182a69f65aabf5a4647c39209dceb"
+  },
+  {
+   "path": "src/world/celestaoGateway.css",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 1751,
+   "sha256": "2b8a2f705a795fa1e77c6ba5e9b18a02c9c2fe8ebd26dd18a75541980e2bb816",
+   "blob": "710e38447982d2400fc58ea16f64569fb54b985c"
+  },
+  {
+   "path": "src/world/goldGrantRules.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 5134,
+   "sha256": "cb138e0d5796e30690fa73a1777689a16a7307ecc5ea7d0edf295110e3cf214f",
+   "blob": "85b9d7236f405161977664fa408c0bc1aca35a9f"
+  },
+  {
+   "path": "src/world/squeekCheckoutClient.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 4000,
+   "sha256": "242c3453c7f47102d537d5a4695ef7ea38b6021781a59bb95ffdb5af51653bb6",
+   "blob": "16a86b96f7ffe9523c473cc08c51288bb5ad4468"
+  },
+  {
+   "path": "src/world/squeekEntry.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 2269,
+   "sha256": "524c534daa904b224664fa3ebe6598fe01f500f09b12b57a3587144ef26a2d18",
+   "blob": "034486f59f890952dd560223129aecf77492bbbf"
+  },
+  {
+   "path": "tests/celestao-checkout-client.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 3242,
+   "sha256": "53285bc093e025118ee5caf879f2f0b66474f5035103fffe0a4c8028cc7791dc",
+   "blob": "f40be35d84db8fe315b47a0ce1c0869095238af9"
+  },
+  {
+   "path": "tests/presence.test.mjs",
+   "role": "context",
+   "status": "M",
+   "bytes": 21274,
+   "sha256": "42a2ca821723217f0b9508cb0a2fb8255b62289a79819f6dc14abbb1e8f7a83e",
+   "blob": "733ace6c66720cdea30bc5e97555d378b6d27d0b"
+  },
+  {
+   "path": "tests/world-gold-grants.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 39539,
+   "sha256": "25ab445587de78b4a41c3b3530fdd763330ee6da3bd8962834e029b77cfda4e5",
+   "masked": true
+  },
+  {
+   "path": "wrangler.jsonc",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 6571,
+   "sha256": "0bc5a7016ca6ae02f642a9bdfb7611a4d9d581a10468cc3f7ea7b9a63378db56",
+   "masked": true
+  },
+  {
+   "path": "server/celestao-checkout.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 8579,
+   "sha256": "114dd595481d6fec8da7d2b24c8616ddcb9c3a84959a4c9e76093ea02c326d92",
+   "blob": "432fac54c2bf3c7b732d823a5b0b46506492816a"
+  },
+  {
+   "path": "server/world-gold-api.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 11705,
+   "sha256": "763e706bbbf9042ad20b34bae6dbeea56a22eaea2718083836107eb23b1812e3",
+   "blob": "8deb656923e06765892ae025665369df149e0655"
+  },
+  {
+   "path": "src/shared/goldGrants.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 1387,
+   "sha256": "de6144ee3acd49c92ea1daee3a8336611fbaac42b406c28b4df5aee166bd3a03",
+   "blob": "de0bda08f67988ebfa435a2b74b91fd13589fede"
+  },
+  {
+   "path": "src/world/CelestaoCheckout.tsx",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 8235,
+   "sha256": "271741f55e76243ec8964f1f66af1a51c4030b84c92792f5f734710ac034150d",
+   "blob": "fafc481d13da5b458eb0aeb97754fa39d8543586"
+  },
+  {
+   "path": "src/world/economyWallet.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 38034,
+   "sha256": "aa201e2692aa293aa3047dae5822e2de69d3eef09189bde83b78bd77fff977b8",
+   "blob": "179472966ae64b834ec3c7bea15ffcbc9829720c"
+  },
+  {
+   "path": "src/world/worldGoldClient.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 4166,
+   "sha256": "8fa63f0b4f695af8924a23a48dbef143831c178f2839c92e291fa33c3a038da6",
+   "blob": "59912b8485ffea6d9c3c1164398feab1caf1ce9b"
+  },
+  {
+   "path": "tests/celestao-lapse-page.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 727,
+   "sha256": "2e662342b90b94e9b3d1e7e633c3bc96c3a4edc46a75eda3bf42db03328dcd4e",
+   "blob": "7f8d564d6984b7e8e3e006a1bb5868af03323662"
+  },
+  {
+   "path": "tests/celestao-location.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 679,
+   "sha256": "62582b6471488ac4cd55ee210a45104f0cc6ed680428d4ce4f60af89cff0daa7",
+   "blob": "74a2001d58603687e8b1860308dab118ce3aa5fc"
+  },
+  {
+   "path": "tests/celestao-retention.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 991,
+   "sha256": "1ee94c3aa2cae2c0286dfcc77be1d06f5a97305beb561b7ab666ad83fa89de04",
+   "blob": "170db2e60698beb9692eb91d20c5ffb460efdeef"
+  },
+  {
+   "path": "tests/economy-client.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 40392,
+   "sha256": "11beb28b90041ad7d5793c53349f59ee047933e97a01e21535f8b6a1b96c2b8c",
+   "blob": "627f61c7df944cca81faf8103fc48a4a8d1b828a"
+  },
+  {
+   "path": "tests/world-gold-grants-ui.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 2896,
+   "sha256": "e5baea46b333824193fbe50724cbe8f1d77dba79b38013383bb1681936391f36",
+   "blob": "e8dc4f348d972a0df65a3402947438303e9b9bb5"
+  },
+  {
+   "path": "docs/world-gold-audit6-remediation.md",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 13080,
+   "sha256": "cf5383278f367fe2907c69704d7821f634403eda3563530878736e21df63025e",
+   "blob": "f6895c0625589fd9bdf38b07f85d7e8d6c356908"
+  },
+  {
+   "path": "migrations/0023_celestao_annual_ziwei.sql",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 2338,
+   "sha256": "fb8a4fc3dcfc7232a30528fbd7c45e02e1b192b3c568c96a8f9b06b654433409",
+   "blob": "283130906eb488d9f3db986671636d4e8e26ebac"
+  },
+  {
+   "path": "migrations/0024_world_gold_grants.sql",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 3322,
+   "sha256": "73d730c32c36ef5cbb790c77ec077473c98e1905fb992f2f5b35dd17b84030f8",
+   "masked": true
+  },
+  {
+   "path": "server/celestao-auth.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 11325,
+   "sha256": "f45a6aed7af37d4ca7381128178a408c3e0a8560fcb0900fff2c137841fc49c4",
+   "blob": "766526f175581dac4b29ffbb22570d50fcb8d176"
+  },
+  {
+   "path": "server/economy-recovery.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 34091,
+   "sha256": "66f37566637c642e0462445d3b2206ed80f09f6d2ed9069a5a8436134790b736",
+   "blob": "9de0544ded245d164bf800964785343eff91fb9b"
+  },
+  {
+   "path": "src/shared/fortunePricing.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 1652,
+   "sha256": "15db0c6464debda009ae6cf0fd9fbae76b9c847dab06141736ed6e443b11f05a",
+   "blob": "0e8d62aa06c6353552c7c355ab48fc5ad19d5ab6"
+  },
+  {
+   "path": "tests/bridge-budget.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 2033,
+   "sha256": "a5da141cb8a65bd669919518af2fbce80e182a40dc5a4a5b1a86de4b36a82878",
+   "blob": "57c3c405c9447e7894e63814582bed50c7f0c956"
+  },
+  {
+   "path": "tests/celestao-auth.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 9504,
+   "sha256": "657f36065240d0f392bd80db912e827be65e19f16fe6a776e4d9fdf92bef143d",
+   "blob": "a26f5714595afca2a12407a2da1262178bb0386e"
+  },
+  {
+   "path": "tests/celestao-release.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 4865,
+   "sha256": "e9ddf98c96fe1a125b14f3ed430bb27ab0bda2bda4b109a529892a64048ec815",
+   "blob": "73609b32ca549f3007d765b41b97fb93b13fc620"
+  },
+  {
+   "path": "tests/fortune-pricing.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 2418,
+   "sha256": "3cf603192c2c2cae07b6531bca0f6bc0c9abb06b6599db5ebce149ef7ecc25af",
+   "blob": "7f374e2210a123e29628022a3ce671c569b5b74f"
+  },
+  {
+   "path": "tests/world-gold-grants-recovery.test.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 3328,
+   "sha256": "fca5a311d9a3619489372a6543fdb394522168fa39cd36609e964fd127223e11",
+   "masked": true
+  },
+  {
+   "path": "server/world-gold-delivery.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 3812,
+   "sha256": "ce741691ab8fdfc0402ed8f9e7634488d442fbc11be6c6a891b664c8fa078e09",
+   "blob": "867853f82908c48d108e65ca49b76ad8ef1996b0"
+  },
+  {
+   "path": "server/celestao-protocol.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 2440,
+   "sha256": "350e7744bcfc1e9440c9469722cded974fc4a9d8d64b9ab1eb0836d159f297d5",
+   "blob": "df9c4c67358fb7e6d14fcdc96deef5e15699e314"
+  },
+  {
+   "path": "server/world-gold-fast.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 14452,
+   "sha256": "d0da654bb0fdd0aaae5d10fcae21476dedcc7cfd2023a385123f8bdd4d300a3b",
+   "blob": "7db61d2b2f12df820bd085f24d0fe2b5b654dccd"
+  },
+  {
+   "path": "server/world-gold-schema.ts",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 10928,
+   "sha256": "fb22864a7e7f23885f33a336d63084e7c939b1694498dc356f8d9933f6ddfebb",
+   "blob": "ca377450b00a300509fda36c8a8bb3702c2f5000"
+  },
+  {
+   "path": "migrations/0014_world_gold_integration.sql",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 8653,
+   "sha256": "d53d121ed6a919a2e5399f8d42a3d7121bdf5530701abd92d53f83801f7c6a7b",
+   "blob": "5368ca19a8eff119b168295779d21badb61f98ac"
+  },
+  {
+   "path": "migrations/0015_world_gold_audit_hardening.sql",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 5034,
+   "sha256": "e801cb9cdb212b0567d8514ddecb79b3c9c6cd6c2c2755fac4447352d03038e5",
+   "blob": "f38845244cb8f35fe01ef1937edc45f4ebd5613d"
+  },
+  {
+   "path": "migrations/0021_world_gold_fast_credit.sql",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 9118,
+   "sha256": "f619dd23adc964bb1f49f7c82d0508d51e6e81fb24eb381e551bc23bac4e2240",
+   "blob": "396260e1226c7042702dfcb7e6b97c167ea67020"
+  },
+  {
+   "path": "tests/world-gold-audit5-fixture.mjs",
+   "role": "context",
+   "status": "unchanged",
+   "bytes": 3428,
+   "sha256": "8ced5901213ef5fa062804564d7f5f2392cd207614a637e30b5a7889f5c2442c",
+   "blob": "56bb268d62392331c38182dadca51f2822a5edab"
+  }
+ ]
+}

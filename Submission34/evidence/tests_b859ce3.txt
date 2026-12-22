@@ -1,0 +1,27 @@
+World source b859ce3bf0c0a08b2e6d2d012ad9e7cb51ffa48f
+Full suite on these exact file contents:
+ℹ tests 4065
+ℹ pass 4060
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 5
+ℹ todo 0
+tsc --noEmit: 0 errors. Wallet lock: 70 files match the audited version.
+
+Removal checks (one guard removed at a time on a copy; the number is how many tests of the two feature files then fail):
+- nothing removed: 0 fail, 16 pass
+- NFT balance replaced by "always holds": 6 fail, 10 pass
+- cabin holding check removed: 6 fail, 10 pass
+- ship ids swapped: 3 fail, 13 pass
+- 30-second limit of the holding cache removed: 1 fail, 15 pass
+- failed chain read treated as holding: 1 fail, 15 pass
+- ships left out of the one-time list: 1 fail, 15 pass
+- house looks left out of the one-time list: 1 fail, 15 pass
+- refunded orders still count: 2 fail, 14 pass
+- CLONEX_PODS switch ignored: 1 fail, 15 pass
+- CLONEX_PODS_SALES switch ignored: 1 fail, 15 pass
+
+On chain (two public mainnet RPCs, 2026-12-22): 0x895554bc4f48fe1c2bf5c198bfa3513da538f86b answers supportsInterface(ERC-1155)=true;
+uri(1) and uri(2) end in /1.json and /2.json, whose metadata names are "RTFKT Exo Pod" and "RTFKT Lux Pod".
+Browser: the ship page was run in Chrome at phone size against stubbed answers (signed out, no NFT, one NFT, GOLD unlock,
+failed chain read, routes closed). Only the unlocked case requested and showed a private cabin.
