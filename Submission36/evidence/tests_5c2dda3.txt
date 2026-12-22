@@ -1,0 +1,40 @@
+World source 5c2dda3d2a9271eb9eb0f1002371f11fdb812816
+Full suite on these exact file contents:
+ℹ tests 4089
+ℹ pass 4084
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 5
+ℹ todo 0
+tsc --noEmit: 0 errors. Wallet lock: 70 files match the audited version; none changed since 86c3434.
+
+Removal checks (the finding number, then one part of its fix removed at a time; the number is how many of the 42 tests
+in tests/clone-pods, house-looks-store, house-looks, commons and json-body then fail; 0 fail before and after):
+1  holding() takes the request's start time again                       1 fail (2 chain reads where 1 is expected)
+2  a later page that fails returns the pages read so far                1 fail
+2  the failed page is not asked again                                   1 fail
+2  the first page is asked again too                                    1 fail
+2  a cursor that cannot be followed returns the pages read so far       1 fail
+2  the page limit returns the pages read so far                         1 fail
+2  any failure of the first page means "nobody shows a look"            1 fail
+2  the town replaces its list with an empty one when the read is null   1 fail
+3  0029 without the count                                               1 fail
+3  0030 without the count                                               1 fail
+3  0029 leaves its check table behind                                   1 fail
+3  0030 counts the other product family                                 1 fail
+4  the stream is not cancelled past the limit                           1 fail
+4  the limit is one byte larger                                         2 fail
+
+Migrations on a local D1 (wrangler d1 migrations apply imd-world --local, a throwaway directory; production untouched):
+A. Empty database: every migration applied, 0029 and 0030 included. Afterwards no table named *apply_guard* exists,
+   world_house_looks and clonex_pod_release_actions exist, and both files are recorded in d1_migrations.
+B. Migrations up to 0028, then one row house-look-s3-v1 written with wrangler d1 execute --local, then 0029:
+   "CHECK constraint failed: found=0: SQLITE_CONSTRAINT". Afterwards no *apply_guard* table, no world_house_looks,
+   and 0029 is not recorded in d1_migrations: the failed file left nothing behind.
+The same two cases for both files, and a row of another product family, are in tests/house-looks-store.test.mjs
+(node:sqlite, which does not roll a failed script back: there the check table is left, empty, and a second attempt is
+refused the same way).
+
+Production database, read only (SELECT), 2026-12-23: newest applied migration 0028_town_commons.sql; none of
+world_house_looks, house_look_release_actions, clonex_pod_release_actions exists; no house-look-% or clonex-% product.
+Nothing was deployed and no migration was applied.

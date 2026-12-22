@@ -1,0 +1,352 @@
+diff --git a/migrations/0029_house_looks.sql b/migrations/0029_house_looks.sql
+index 63ecc62..9d7d8fc 100644
+--- a/migrations/0029_house_looks.sql
++++ b/migrations/0029_house_looks.sql
+@@ -4,6 +4,13 @@
+ -- Ownership is the wallet's live paid order (server/house-looks.ts); this table only remembers which owned look a
+ -- wallet shows. No row: the original house.
+ -- This migration does not enable any product or payment control.
++-- Swarm 6980dc85 finding 3: this file is not to be applied over a house-look product row that is already there. The rules
++-- below would never have let such a row in, it can be neither changed nor replaced afterwards, and it would stop the
++-- release for good. The count goes into a table that takes only 0, so the migration fails here and nothing after
++-- this point is run.
++CREATE TABLE IF NOT EXISTS house_look_apply_guard (found INTEGER NOT NULL CHECK(found=0));
++INSERT INTO house_look_apply_guard(found) SELECT COUNT(*) FROM world_gold_products WHERE product LIKE 'house-look-%';
++DROP TABLE house_look_apply_guard;
+ CREATE TABLE world_house_looks (
+  wallet TEXT PRIMARY KEY NOT NULL CHECK(wallet GLOB '0x[0-9a-f]*' AND length(wallet)=42),
+  product TEXT NOT NULL CHECK(product IN ('house-look-s1-v1','house-look-s2-v1','house-look-s3-v1','house-look-s4-v1','house-look-s5-v1')),
+diff --git a/migrations/0030_clonex_pods.sql b/migrations/0030_clonex_pods.sql
+index a23857c..502530a 100644
+--- a/migrations/0030_clonex_pods.sql
++++ b/migrations/0030_clonex_pods.sql
+@@ -4,6 +4,13 @@
+ -- This migration does not enable any product or payment control. A separately invoked deployment action publishes the
+ -- two products; sales also need the Worker settings CLONEX_PODS and CLONEX_PODS_SALES, the private cabin bucket bound
+ -- (CLONEX_CABINS), and the shared service control.
++-- Swarm 6980dc85 finding 3: this file is not to be applied over a clonex product row that is already there. The rules
++-- below would never have let such a row in, it can be neither changed nor replaced afterwards, and it would stop the
++-- release for good. The count goes into a table that takes only 0, so the migration fails here and nothing after
++-- this point is run.
++CREATE TABLE IF NOT EXISTS clonex_pod_apply_guard (found INTEGER NOT NULL CHECK(found=0));
++INSERT INTO clonex_pod_apply_guard(found) SELECT COUNT(*) FROM world_gold_products WHERE product LIKE 'clonex-%';
++DROP TABLE clonex_pod_apply_guard;
+ CREATE TABLE clonex_pod_release_actions (
+  id TEXT PRIMARY KEY,
+  actor TEXT NOT NULL CHECK(actor='authorized-deployment'),
+diff --git a/server/clone-pods.ts b/server/clone-pods.ts
+index 239fdb0..f6bafb5 100644
+--- a/server/clone-pods.ts
++++ b/server/clone-pods.ts
+@@ -74,8 +74,11 @@ class Busy extends Error{}
+  *  error and never rejects, so one that nobody waits for any more leaves nothing unhandled. */
+ type Reading={at:number;read:Promise<Holding|Error>};
+ const READINGS=new WeakMap<HoldingCache,Map<string,Reading>>(),LATE=Symbol('late');
+-async function holding(wallet:string,deps:ClonePodsDeps,now:number):Promise<Holding>{
+-  const kept=deps.cache.get(wallet);
++async function holding(wallet:string,deps:ClonePodsDeps):Promise<Holding>{
++  // The clock is read here, on entry, and never taken from the start of the request (Swarm 6980dc85 finding 1): a
++  // request spends its own time in D1 before it gets here, so the request-start times of one wallet's requests are not
++  // the order in which they arrive. This clock is, and the read and the kept answer are stamped with it.
++  const now=(deps.now??Date.now)(),kept=deps.cache.get(wallet);
+   if(kept&&now>=kept.at&&now-kept.at<HOLDING_TTL_MS)return kept.held;
+   let readings=READINGS.get(deps.cache);if(!readings)READINGS.set(deps.cache,readings=new Map());
+   const map=readings,running=map.get(wallet);
+@@ -123,12 +126,12 @@ export async function handleClonePods(request:Request,deps:ClonePodsDeps):Promis
+     const wallet=session.address.toLowerCase(),gold=await podsUnlocked(db,wallet);
+     if(!cabin){
+       let nft:Holding={exo:false,lux:false},checked=true;
+-      if(!(gold.exo&&gold.lux))try{nft=await holding(wallet,deps,now);}catch(e){if(!(e instanceof OwnershipUnavailable||e instanceof Busy))throw e;checked=false;}
++      if(!(gold.exo&&gold.lux))try{nft=await holding(wallet,deps);}catch(e){if(!(e instanceof OwnershipUnavailable||e instanceof Busy))throw e;checked=false;}
+       return reply(200,{signedIn:true,checked,nft,gold,price:PRICE,onSale:await podsOnSale(db,deps.ready===true)});
+     }
+     if(!gold[pod!.id]){
+       let held:Holding;
+-      try{held=await holding(wallet,deps,now);}catch(e){if(e instanceof OwnershipUnavailable||e instanceof Busy)return fail(503,'OWNERSHIP_UNAVAILABLE',{'Retry-After':'30'});throw e;}
++      try{held=await holding(wallet,deps);}catch(e){if(e instanceof OwnershipUnavailable||e instanceof Busy)return fail(503,'OWNERSHIP_UNAVAILABLE',{'Retry-After':'30'});throw e;}
+       if(!held[pod!.id])return fail(403,'POD_LOCKED');
+     }
+     const file=await deps.cabins?.get(pod!.object);
+diff --git a/server/commons.ts b/server/commons.ts
+index 0fc202e..15a6c9c 100644
+--- a/server/commons.ts
++++ b/server/commons.ts
+@@ -64,7 +64,8 @@ export async function handleCommons(request:Request,deps:CommonsDeps):Promise<Re
+     if(path===COMMONS_PATH+'/home'){const owner=url.searchParams.get('owner')??'';if(!WALLET.test(owner))return fail(400,'BAD_REQUEST');return reply(200,{owner,blessings:await homeBlessings(db,owner)},{'Cache-Control':'public, max-age=60'});}
+     const now=clock(),session=await readSession(request,db,now);
+     if(typeof session==='string')return fail(401,session==='none'?'AUTH_REQUIRED':session);
+-    // The body is read only for a signed-in wallet, and never past BODY_LIMIT bytes (server/json-body.ts).
++    // The body is read only for a signed-in wallet. More than BODY_LIMIT bytes are refused: unread when the request
++    // states its length, else after the chunk that passed the limit (server/json-body.ts).
+     const input=write?await readJsonBody(request):null;
+     if(path===COMMONS_PATH+'/gift'&&(!input||Object.keys(input).length!==1||!townProject(input.project)))return fail(400,'BAD_REQUEST');
+     if(path===COMMONS_PATH+'/bless'&&(!input||Object.keys(input).length!==2||typeof input.home!=='string'||!WALLET.test(input.home)||!blessing(input.kind)))return fail(400,'BAD_REQUEST');
+diff --git a/server/house-looks.ts b/server/house-looks.ts
+index 0f19790..85bb315 100644
+--- a/server/house-looks.ts
++++ b/server/house-looks.ts
+@@ -94,7 +94,8 @@ export async function handleHouseLooks(request:Request,deps:HouseLooksDeps):Prom
+     if(!await permit(request.method==='PUT'?'home':'api'))return fail(429,'RATE_LIMITED',{'Retry-After':'60'});
+     const now=clock(),session=await readSession(request,db,now);
+     if(typeof session==='string')return fail(401,session==='none'?'AUTH_REQUIRED':session);
+-    // The body is read only for a signed-in wallet, and never past BODY_LIMIT bytes (server/json-body.ts).
++    // The body is read only for a signed-in wallet. More than BODY_LIMIT bytes are refused: unread when the request
++    // states its length, else after the chunk that passed the limit (server/json-body.ts).
+     const input=request.method==='PUT'?await readJsonBody(request):null;
+     if(request.method==='PUT'&&(!input||Object.keys(input).length!==1||!(input.look===null||houseLookById(input.look))))return fail(400,'BAD_REQUEST');
+     if(request.method==='PUT'&&!await showHouseLook(db,session.address,input!.look as HouseLookId|null,now))return fail(403,'LOOK_NOT_OWNED');
+diff --git a/server/json-body.ts b/server/json-body.ts
+index 17c6dde..3c01dfd 100644
+--- a/server/json-body.ts
++++ b/server/json-body.ts
+@@ -2,7 +2,9 @@ import {BODY_LIMIT} from './auth.ts';
+ /** A JSON object body of at most `limit` bytes with Content-Type application/json, else null. The rule of the sign-in
+  *  routes' own reader (server/auth.ts readJson): a larger Content-Length is refused unread, the stream is cancelled at
+  *  the first chunk that passes the limit, the limit counts bytes, and the bytes must be valid UTF-8. Callers read the
+- *  body only after the session check, so a request without a sign-in is answered without reading any of it. */
++ *  body only after the session check, so a request without a sign-in is answered without reading any of it.
++ *  What is taken from a body that states no length is therefore the limit plus at most the one chunk that passed it
++ *  (Swarm 6980dc85 finding 4): the runtime decides the size of a chunk. Nothing of a refused body is parsed or kept. */
+ export async function readJsonBody(request:Request,limit=BODY_LIMIT):Promise<Record<string,unknown>|null>{
+   if(!/^application\/json\s*(;|$)/i.test(request.headers.get('content-type')??''))return null;
+   if(Number(request.headers.get('content-length'))>limit||!request.body)return null;
+diff --git a/src/world/WorldApp.tsx b/src/world/WorldApp.tsx
+index 71babbe..cf07dd1 100644
+--- a/src/world/WorldApp.tsx
++++ b/src/world/WorldApp.tsx
+@@ -243,7 +243,7 @@ function WorldContent(){
+   // look for drawing the town, and the signed-in wallet's own looks. All of it is empty while the server routes are closed.
+   const [tryLook,setTryLook]=useState<HouseLookId|'original'|null>(null),[shownLooks,setShownLooks]=useState<ReadonlyMap<string,HouseLookId>>(NO_SHOWN),[myLooks,setMyLooks]=useState<MyLooks|null>(null);
+   const looksOn=playOn('houselook');
+-  const reloadLooks=useCallback(()=>{if(looksOn)void fetchShownLooks().then(setShownLooks);},[looksOn]);
++  const reloadLooks=useCallback(()=>{if(looksOn)void fetchShownLooks().then(read=>{if(read)setShownLooks(read);});},[looksOn]);
+   useEffect(()=>{reloadLooks();},[reloadLooks]);
+   // 今日小鎮 (today.ts, behind the play switch): today's three ticks and the XP, kept in this browser.
+   const todayOn=playOn('today'),[today,setToday]=useState(()=>readToday(Date.now())),todayNow=useRef(today),[todayFlash,setTodayFlash]=useState(0);
+diff --git a/src/world/houseLooksClient.ts b/src/world/houseLooksClient.ts
+index 3ebb93b..5293516 100644
+--- a/src/world/houseLooksClient.ts
++++ b/src/world/houseLooksClient.ts
+@@ -17,20 +17,36 @@ export function parseMyLooks(body:unknown):MyLooks|null{
+ }
+ /** The list comes in pages (server/house-looks.ts shownHouseLooksPage); this many are followed at most. */
+ export const SHOWN_PAGES_MAX=200;
+-/** Every wallet's shown look: all the pages. A page that fails ends the read with what the earlier pages gave. */
+-export async function fetchShownLooks(fetcher:typeof fetch=fetch):Promise<Map<string,HouseLookId>>{
++/** A page after the first that cannot be read is asked again after each of these waits, then the read is given up. */
++export const SHOWN_PAGE_RETRY_MS:readonly number[]=Object.freeze([400,1200]);
++/** Every wallet's shown look: all the pages, or null. The read is all or nothing (Swarm 6980dc85 finding 2): a list
++ *  cut short would draw the wallets of the missing pages with the original house, so when a page cannot be read, the
++ *  cursor cannot be followed or the page limit is reached, the answer is null and the caller keeps what it had. Only
++ *  closed routes (404 on the first page) mean that nobody shows a look. Never throws. */
++export async function fetchShownLooks(fetcher:typeof fetch=fetch,wait:(ms:number)=>Promise<void>=ms=>new Promise(done=>setTimeout(done,ms))):Promise<Map<string,HouseLookId>|null>{
+   const out=new Map<string,HouseLookId>();
+-  try{
+-    for(let after:string|null=null,page=0;page<SHOWN_PAGES_MAX;page++){
+-      const r=await fetcher(after?PATH+'?after='+after:PATH,{headers:{accept:'application/json'}});if(!r.ok)break;
+-      const body:unknown=await r.json(),next=(body as {next?:unknown}|null)?.next;
+-      for(const [wallet,look] of parseShownLooks(body))out.set(wallet,look);
+-      // The cursor only moves forward: anything else from the server ends the read instead of looping.
+-      if(typeof next!=='string'||!/^0x[0-9a-f]{40}$/.test(next)||(after!==null&&next<=after))break;
+-      after=next;
+-    }
+-  }catch{/* reads never throw: the town shows what was read */}
+-  return out;
++  // One page: its status, and its body when that is a list (an object whose `looks` is an object).
++  const read=async(after:string|null):Promise<{status:number;list?:{looks:object;next?:unknown}}>=>{
++    try{
++      const r=await fetcher(after?PATH+'?after='+after:PATH,{headers:{accept:'application/json'}});if(!r.ok)return {status:r.status};
++      const body=await r.json() as {looks?:unknown;next?:unknown}|null,looks=body?.looks;
++      return looks&&typeof looks==='object'&&!Array.isArray(looks)?{status:r.status,list:{looks,next:body.next}}:{status:r.status};
++    }catch{return {status:0};}
++  };
++  let after:string|null=null;
++  for(let page=0;page<SHOWN_PAGES_MAX;page++){
++    let got=await read(after);
++    if(after===null&&got.status===404)return out;
++    for(let i=0;!got.list&&after!==null&&i<SHOWN_PAGE_RETRY_MS.length;i++){await wait(SHOWN_PAGE_RETRY_MS[i]);got=await read(after);}
++    if(!got.list)return null;
++    for(const [wallet,look] of parseShownLooks(got.list))out.set(wallet,look);
++    const next=got.list.next;
++    if(next===null||next===undefined)return out;
++    // The cursor only moves forward. Any other answer cannot be followed, and what was read is not the whole list.
++    if(typeof next!=='string'||!/^0x[0-9a-f]{40}$/.test(next)||(after!==null&&next<=after))return null;
++    after=next;
++  }
++  return null;
+ }
+ export async function fetchMyLooks(fetcher:typeof fetch=fetch):Promise<MyLooks|null>{
+   try{const r=await fetcher(MINE,{credentials:'same-origin',headers:{accept:'application/json'}});return r.ok?parseMyLooks(await r.json()):null;}catch{return null;}
+diff --git a/tests/clone-pods.test.mjs b/tests/clone-pods.test.mjs
+index 6b77959..6861249 100644
+--- a/tests/clone-pods.test.mjs
++++ b/tests/clone-pods.test.mjs
+@@ -146,6 +146,28 @@ test('finding 2: a read lost with its request holds a waiter only for its own bo
+  // Once the lost read has aged, the next request starts a new one.
+  f.chain.fetch=plain;f.state.now=NOW+READING_MAX_AGE_MS;assert.equal((await f.call(CABIN_PATH+'exo')).status,200);assert.equal(f.chain.reads,1);
+ });
++test('Swarm 6980dc85 finding 1: requests that reach the chain check out of the order they started in still share one read and one kept answer',async t=>{const f=await setup(t,{balances:{[W]:[0,1]}});
++ const spent=budget(f),plain=f.chain.fetch;let open;const gate=new Promise(done=>{open=done;});f.chain.fetch=async(...a)=>{await gate;return plain(...a);};
++ // A request reads the clock when it starts, then spends its own time in the database before it reaches the chain
++ // check. `began` is that first reading; every later reading of the clock is the present, which only moves forward.
++ const present={ms:NOW+400};
++ const ask=began=>{let first=true;return handleClonePods(new Request(ISSUER+PODS_PATH,{headers:{cookie:SESSION_COOKIE+'='+TOKEN}}),
++   {db:f.db,chain:f.chain,cache:f.cache,ready:true,allow:f.state.allow,client:'ip:1',now:()=>{if(first){first=false;return began;}return present.ms;}}).then(r=>r.json());};
++ // The newest request is the first to reach the check; requests that started up to 400 ms before it arrive after it.
++ const many=[400,0,250,100,300,50,0,400].map(ms=>ask(NOW+ms));for(let i=0;i<20;i++)await turn();open();
++ assert.ok((await Promise.all(many)).every(b=>b.signedIn===true&&b.checked===true&&b.nft.lux===true&&b.nft.exo===false),'every request got the one answer');
++ assert.equal(f.chain.reads,1,'one chain read');assert.equal(spent('chain:clonex-pods'),1,'one unit of the shared budget');assert.equal(spent('chain:clonex-pods:'+W),1,'one unit of the wallet’s own share');
++ // The kept answer is found the same way: a request whose own start is older than the answer still uses it.
++ present.ms=NOW+500;assert.ok((await Promise.all([0,100,399,400,450].map(ms=>ask(NOW+ms)))).every(b=>b.checked===true&&b.nft.lux===true));
++ assert.equal(f.chain.reads,1,'and no second read');assert.equal(spent('chain:clonex-pods'),1);
++ // It still ages, on the clock of the check: 30 s after that read began, the next request reads again.
++ present.ms=NOW+400+HOLDING_TTL_MS-1;await ask(present.ms);assert.equal(f.chain.reads,1);
++ present.ms=NOW+400+HOLDING_TTL_MS;assert.equal((await ask(present.ms)).nft.lux,true);assert.equal(f.chain.reads,2);
++ // A lost read is replaced by the age it has when a request reaches the check, whatever that request's own start was.
++ let started=0;f.chain.fetch=()=>{started++;return new Promise(()=>{});};present.ms=NOW+400+3*HOLDING_TTL_MS;void ask(present.ms);while(!started)await turn();
++ f.chain.fetch=plain;const began=present.ms;present.ms+=READING_MAX_AGE_MS;
++ assert.equal((await ask(began)).checked,true,'started before the lost read had aged, reached the check after');assert.equal(f.chain.reads,3);
++});
+ test('finding 2: the read is handed to the request’s waitUntil and never rejects',async t=>{const f=await setup(t,{balances:{[W]:[1,0]}});
+  for(const mode of ['ok','http']){f.chain.mode=mode;const kept=[];
+   const r=await handleClonePods(new Request(ISSUER+PODS_PATH,{headers:{cookie:SESSION_COOKIE+'='+TOKEN}}),{db:f.db,chain:f.chain,cache:new Map(),now:()=>NOW,ready:true,waitUntil:p=>kept.push(p)});
+diff --git a/tests/commons.test.mjs b/tests/commons.test.mjs
+index afbbe1e..bce96a8 100644
+--- a/tests/commons.test.mjs
++++ b/tests/commons.test.mjs
+@@ -78,7 +78,7 @@ test('the page reads the API defensively and the two town badges follow the real
+ });
+ 
+ // Swarm audit a4b6e34a finding 5 named this route's reader as the same one: the body is read only for a signed-in
+-// wallet and never past BODY_LIMIT bytes (server/json-body.ts).
++// wallet, and more than BODY_LIMIT bytes are refused (server/json-body.ts; the exact bound is in json-body.test.mjs).
+ test('a write’s body is read only after the session check, and never past the limit',async t=>{const f=await setup(t);
+  const counted=(total,chunk=512)=>{let pulled=0;return {pulled:()=>pulled,stream:new ReadableStream({pull(c){if(pulled>=total){c.close();return;}const n=Math.min(chunk,total-pulled);c.enqueue(new Uint8Array(n).fill(32));pulled+=n;}},{highWaterMark:0})};};
+  const post=async(body,{cookie=TOKEN,length}={})=>(await handleCommons(new Request(ISSUER+COMMONS_PATH+'/gift',{method:'POST',duplex:'half',body:body.stream,
+diff --git a/tests/house-looks-store.test.mjs b/tests/house-looks-store.test.mjs
+index 62aa2d0..d843a8a 100644
+--- a/tests/house-looks-store.test.mjs
++++ b/tests/house-looks-store.test.mjs
+@@ -38,6 +38,29 @@ test('the migration publishes five looks at the catalogue price and nothing befo
+  assert.doesNotMatch(sql,/world_gold_controls|economy_gold_journal|economy_gold_accounts/,'the migration touches no control or balance');
+ });
+ 
++test('Swarm 6980dc85 finding 3: neither migration can be applied over a product row of its own that is already there',async()=>{
++ const {openD1,migrationFiles}=await import('./d1-sqlite.mjs');
++ const text=f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'),tables=db=>db.raw.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','trigger') ORDER BY name").all().map(r=>r.name);
++ const product=(db,name)=>db.raw.prepare('INSERT INTO world_gold_products(id,product,version,kind,title,gold,embeo,enabled,created_ms) VALUES(?,?,1,?,?,?,?,0,?)').run(name+':1',name,'service','Early',5,'1',NOW);
++ for(const {file,before,guard,early,other} of [
++   {file:'0029_house_looks.sql',before:29,guard:'house_look_apply_guard',early:['house-look-s3-v1','house-look-zz'],other:'clonex-exopod-v1'},
++   {file:'0030_clonex_pods.sql',before:30,guard:'clonex_pod_apply_guard',early:['clonex-exopod-v1','clonex-zz'],other:'early-pack-v1'}]){
++  const earlier=migrationFiles().filter(f=>Number(f.slice(0,4))<before);assert.ok(earlier.length>20&&!earlier.includes(file));
++  for(const name of early){const db=openD1(earlier),was=tables(db);product(db,name);
++   assert.throws(()=>db.raw.exec(text(file)),/CHECK constraint failed/,file+' over '+name);
++   assert.deepEqual(tables(db).filter(n=>n!==guard),was,'nothing after the check was created');
++   assert.equal(db.raw.prepare('SELECT count(*) n FROM '+guard).get().n,0,'and the check kept nothing');
++   // The row cannot be taken away again (products are immutable), which is why it must be found before, not after:
++   // a second attempt is refused the same way, and what the first one left does not get in its way.
++   assert.throws(()=>db.raw.prepare('DELETE FROM world_gold_products WHERE product=?').run(name),/IMMUTABLE_PRODUCT/);
++   assert.throws(()=>db.raw.exec(text(file)),/CHECK constraint failed/);assert.deepEqual(tables(db).filter(n=>n!==guard),was);}
++  // A clean database, and a row of another product family, apply as before.
++  const db=openD1(earlier);product(db,other);db.raw.exec(text(file));assert.ok(!tables(db).includes(guard));assert.ok(tables(db).length>0);
++ }
++ // Every migration together still builds the database the tests run on.
++ assert.ok(!tables(openD1()).some(n=>/apply_guard/.test(n)));
++});
++
+ test('a look is bought once: 6,000 GOLD is debited once and the second order is refused before any debit',async t=>{const f=await setup(t);
+  assert.deepEqual(await ownedHouseLooks(f.db,W),[]);
+  await f.buy(S3);
+diff --git a/tests/house-looks.test.mjs b/tests/house-looks.test.mjs
+index 4bba27d..55db6f1 100644
+--- a/tests/house-looks.test.mjs
++++ b/tests/house-looks.test.mjs
+@@ -1,6 +1,6 @@
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+-import {existsSync} from 'node:fs';
++import {existsSync,readFileSync} from 'node:fs';
+ import {HOUSE_LOOKS,HOUSE_LOOK_PRODUCTS,HOUSE_STAGES,houseLookById,houseLookByProduct,houseLookModel,houseLookThumb,stageOf} from '../src/shared/houseLooks.ts';
+ import {HOUSE_SIZES,houseSize} from '../src/world/houseSize.ts';
+ import {PLAY_FLAGS} from '../src/world/playFlags.ts';
+@@ -21,21 +21,38 @@ test('the looks stay behind a play switch',()=>assert.ok(PLAY_FLAGS.includes('ho
+ test('the 2026-12-21 release keeps buying house looks off',async()=>{const {RELEASED_PLAY}=await import('../src/world/playFlags.ts');assert.ok(!RELEASED_PLAY.includes('houselook'));assert.ok(RELEASED_PLAY.includes('life'));});
+ 
+ test('Swarm audit a4b6e34a finding 6: the town reads every page of the shown looks, and the cursor only moves forward',async()=>{
+- const {fetchShownLooks,SHOWN_PAGES_MAX}=await import('../src/world/houseLooksClient.ts');
++ const {fetchShownLooks}=await import('../src/world/houseLooksClient.ts'),none=async()=>{};
+  const w=n=>'0x'+String(n).padStart(40,'0'),serve=pages=>{const asked=[],fetcher=async url=>{asked.push(url);const page=pages(new URL(url,'https://imdember.com').searchParams.get('after'));return page instanceof Response?page:Response.json(page);};return {asked,fetcher};};
+  let s=serve(after=>({null:{looks:{[w(1)]:'s1',[w(2)]:'s2'},next:w(2)},[w(2)]:{looks:{[w(3)]:'s3'},next:w(3)},[w(3)]:{looks:{[w(4)]:'s4'},next:null}})[after]);
+  assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1'],[w(2),'s2'],[w(3),'s3'],[w(4),'s4']]);
+  assert.deepEqual(s.asked,['/api/world/house-looks','/api/world/house-looks?after='+w(2),'/api/world/house-looks?after='+w(3)]);
+  // One page with no next (also the answer of a server from before paging): one request.
+  s=serve(()=>({looks:{[w(1)]:'s1'}}));assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1']]);assert.equal(s.asked.length,1);
+- // A cursor that stands still or goes back, or is not a wallet, ends the read with what was read.
++ // A cursor that stands still or goes back, or is not a wallet, cannot be followed: the read stops there.
+  for(const next of [w(2),w(1),'x','0X'+'A'.repeat(40),5,{}]){s=serve(after=>after===null?{looks:{[w(1)]:'s1'},next:w(2)}:{looks:{[w(3)]:'s3'},next});
+-  assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1'],[w(3),'s3']],String(next));assert.equal(s.asked.length,2);}
+- // A page that fails or cannot be read keeps the earlier pages; closed routes (404) give an empty town list.
+- s=serve(after=>after===null?{looks:{[w(1)]:'s1'},next:w(2)}:new Response('no',{status:503}));assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1']]);
+- s=serve(after=>after===null?{looks:{[w(1)]:'s1'},next:w(2)}:new Response('not json'));assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1']]);
+- s=serve(()=>new Response('closed',{status:404}));assert.equal((await fetchShownLooks(s.fetcher)).size,0);
+- assert.equal((await fetchShownLooks(async()=>{throw Error('offline');})).size,0);
+- // A server that never ends is followed for SHOWN_PAGES_MAX pages and no further.
+- let n=0;s=serve(()=>{n++;return {looks:{[w(n)]:'s5'},next:w(n)};});assert.equal((await fetchShownLooks(s.fetcher)).size,SHOWN_PAGES_MAX);assert.equal(s.asked.length,SHOWN_PAGES_MAX);
++  assert.equal(await fetchShownLooks(s.fetcher,none),null,String(next));assert.equal(s.asked.length,2);}
++ // Closed routes (404 on the first page) are an empty town list: nobody shows a look.
++ s=serve(()=>new Response('closed',{status:404}));assert.equal((await fetchShownLooks(s.fetcher,none)).size,0);assert.equal(s.asked.length,1);
++});
++test('Swarm 6980dc85 finding 2: the shown looks are read whole or not at all, and the town keeps the list it had',async()=>{
++ const {fetchShownLooks,SHOWN_PAGES_MAX,SHOWN_PAGE_RETRY_MS}=await import('../src/world/houseLooksClient.ts');
++ const w=n=>'0x'+String(n).padStart(40,'0'),first={looks:{[w(1)]:'s1'},next:w(2)},last={looks:{[w(3)]:'s3'},next:null};
++ const run=async answers=>{const asked=[],waits=[];let i=0;const got=await fetchShownLooks(async url=>{asked.push(url);const a=answers[Math.min(i++,answers.length-1)];if(a instanceof Error)throw a;return a instanceof Response?a.clone():Response.json(a);},async ms=>{waits.push(ms);});return {got,asked,waits};};
++ assert.ok(SHOWN_PAGE_RETRY_MS.length>=1&&SHOWN_PAGE_RETRY_MS.length<=3&&SHOWN_PAGE_RETRY_MS.every(ms=>ms>0&&ms<=5000),'a small, fixed number of short waits');
++ // A later page that fails for good: no list at all, never the first pages alone (the audit's case).
++ for(const bad of [new Response('no',{status:503}),new Response('no',{status:404}),new Response('not json'),Response.json(null),Response.json({next:w(9)}),Response.json({looks:[]}),Response.json({looks:'s1'}),Error('offline')]){
++  const r=await run([first,bad]);assert.equal(r.got,null);assert.equal(r.asked.length,2+SHOWN_PAGE_RETRY_MS.length,'the failed page was asked again, a fixed number of times');
++  assert.deepEqual(r.waits,[...SHOWN_PAGE_RETRY_MS]);assert.ok(r.asked.slice(1).every(u=>u==='/api/world/house-looks?after='+w(2)),'the same page, never an earlier one');}
++ // A later page that fails once or twice and then answers: the whole list.
++ for(let fails=1;fails<=SHOWN_PAGE_RETRY_MS.length;fails++){const r=await run([first,...Array(fails).fill(new Response('no',{status:503})),last]);
++  assert.deepEqual([...r.got],[[w(1),'s1'],[w(3),'s3']]);assert.equal(r.asked.length,2+fails);assert.deepEqual(r.waits,SHOWN_PAGE_RETRY_MS.slice(0,fails));}
++ // The first page is not asked twice: a first page that cannot be read is null at once, and only its 404 is "nobody".
++ for(const bad of [new Response('no',{status:503}),new Response('not json'),Response.json({}),Error('offline')]){const r=await run([bad]);assert.equal(r.got,null);assert.equal(r.asked.length,1);assert.deepEqual(r.waits,[]);}
++ // A server that never ends is followed for SHOWN_PAGES_MAX pages and no further, and that is not a whole list either.
++ let n=0,asked=0;assert.equal(await fetchShownLooks(async()=>{asked++;n++;return Response.json({looks:{[w(n)]:'s5'},next:w(n)});},async()=>{}),null);assert.equal(asked,SHOWN_PAGES_MAX);
++ // An empty whole list is a list: the last owner went back to the original house.
++ assert.equal((await run([{looks:{}}])).got.size,0);assert.equal((await run([{looks:{},next:null}])).got.size,0);
++ // The town replaces its list only with a whole one.
++ const app=readFileSync(new URL('../src/world/WorldApp.tsx',import.meta.url),'utf8');
++ assert.match(app,/fetchShownLooks\(\)\.then\(read=>\{if\(read\)setShownLooks\(read\);\}\)/);assert.doesNotMatch(app,/fetchShownLooks\(\)\.then\(setShownLooks\)/);
+ });
+diff --git a/tests/json-body.test.mjs b/tests/json-body.test.mjs
+new file mode 100644
+index 0000000..5843329
+--- /dev/null
++++ b/tests/json-body.test.mjs
+@@ -0,0 +1,26 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {readJsonBody} from '../server/json-body.ts';
++import {BODY_LIMIT} from '../server/auth.ts';
++
++/** A request body that counts the bytes pulled from it and says whether it was cancelled. */
++function counted(total,chunk,text){const bytes=text?new TextEncoder().encode(text):null,size=bytes?bytes.length:total;let pulled=0,cancelled=false;
++ return {pulled:()=>pulled,cancelled:()=>cancelled,stream:new ReadableStream({pull(c){if(pulled>=size){c.close();return;}const n=Math.min(chunk,size-pulled);c.enqueue(bytes?bytes.slice(pulled,pulled+n):new Uint8Array(n).fill(32));pulled+=n;},cancel(){cancelled=true;}},{highWaterMark:0})};}
++const request=(body,headers={})=>new Request('https://imdember.com/x',{method:'POST',duplex:'half',body:body.stream,headers:{'content-type':'application/json',...headers}});
++
++test('Swarm 6980dc85 finding 4: a body that states no length is refused at the first chunk past the limit, so what is taken is the limit plus at most that one chunk',async()=>{
++ assert.equal(BODY_LIMIT,2048);
++ for(const chunk of [1,7,512,2048,4096,65536]){const body=counted(8<<20,chunk);
++  assert.equal(await readJsonBody(request(body)),null,'refused: '+chunk);
++  assert.ok(body.pulled()>BODY_LIMIT&&body.pulled()<=BODY_LIMIT+chunk,`chunks of ${chunk}: ${body.pulled()} bytes taken`);
++  assert.equal(body.cancelled(),true,'and the stream is cancelled, not drained');}
++ // The limit itself counts bytes and is exact, whatever the chunks: 2,048 bytes are read, 2,049 are refused.
++ for(const chunk of [1,512,4096]){
++  let body=counted(0,chunk,'{"a":1}'+' '.repeat(BODY_LIMIT-7));assert.deepEqual(await readJsonBody(request(body)),{a:1});assert.equal(body.pulled(),BODY_LIMIT);
++  body=counted(0,chunk,'{"a":1}'+' '.repeat(BODY_LIMIT-6));assert.equal(await readJsonBody(request(body)),null);}
++ // A stated length over the limit is refused with nothing read; the reader does not trust a smaller one either.
++ let body=counted(8<<20,512);assert.equal(await readJsonBody(request(body,{'content-length':String(8<<20)})),null);assert.equal(body.pulled(),0);
++ body=counted(8<<20,512);assert.equal(await readJsonBody(request(body,{'content-length':'10'})),null);assert.ok(body.pulled()<=BODY_LIMIT+512);
++ // Nothing of a refused body is parsed: valid JSON that only ends past the limit is still null.
++ body=counted(0,512,'{"a":"'+'x'.repeat(BODY_LIMIT)+'"}');assert.equal(await readJsonBody(request(body)),null);
++});
