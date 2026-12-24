@@ -1,0 +1,48 @@
+World source f1f09eef7216337c727addf2254ba7d826a10de9
+Full suite on these exact file contents:
+ℹ tests 4356
+ℹ pass 4350
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 5
+ℹ todo 0
+The one failure is expected: "the locked wallet files match the audited version". It names server/economy-recovery.ts and
+server/world-gold.ts, the two locked files part A changes. Their recorded hashes were NOT updated; that waits for this review.
+The live source 54dbb6f passes the same suite with 0 failures (4,279 tests, 4,274 pass, 5 skipped).
+tsc --noEmit: 0 errors. vite build: ok. wrangler deploy --dry-run: ok, entry exports default and GenesisGold.
+
+Removal checks: one guard taken out at a time; the number is how many tests of the related files then fail.
+none removed: 97 tests, 0 fail
+A1 claim: the session guard inside the batch: 2 fail
+A2 claim: the halted-ledger guard: 2 fail
+A3 claim: ownerOf is read again for seats: 1 fail
+A4 claim: a v2 delegation limited to rights: 1 fail
+A5 claim: the token delegated must still be held by the vault: 1 fail
+A6 claim: only tokens on the fixed list: 1 fail
+A7 claim: same-origin check of the write: 1 fail
+A8 claim: a failed delegation lookup does not stop the own claim: 1 fail
+A9 claim SQL: amount = tokens x programme GOLD: 1 fail
+A10 claim SQL: programme limit: 1 fail
+A11 recovery: claims in the balance sum: 4 fail
+A12 mint hold: consent must be the wallet's own: 2 fail
+A13 mint hold: price and recipient from the registry: 3 fail
+A14 mint hold: at most 900 s to the deadline: 1 fail
+A15 reader: code hash of the contract: 3 fail
+A16 reader: receipt not above the finalized block: 0 fail
+A17 stored order: recipient equals the registry's: 1 fail
+B1 ships: a v2 delegation limited to rights: 1 fail
+B2 ships: the vault must hold the ship now: 5 fail
+B3 ships: a contract delegation is for the ship contract: 1 fail
+B4 ships: v1 delegate is this wallet: 2 fail
+B5 ships: the length bound of the registries' answer: 1 fail
+B6 ships: a replaced read stops before the balances call: 1 fail
+restored: 97 tests, 0 fail
+A16 is a known gap: no test fails without "rBlock>finNumber" in the reader. tokenId and revoked are read at the finalized block
+itself, so we believe a receipt above it cannot carry the consumption of an order that is already consumed there. Please check.
+
+Migrations on a local D1 (wrangler d1 migrations apply imd-world --local, a throwaway directory; production untouched):
+all 29 files applied, 0031 and 0032 included. Afterwards: 0 claims, the two programmes imd-agent 2000 GOLD x 2000 and
+clonex-drip 1000 GOLD x 3052, 0 Genesis cursors.
+NOTE: on this empty database world_gold_controls has topup=1, service=1, mint=1 after the existing migrations. So the "mint"
+control does not keep Genesis holds closed; only the empty registry does (server/genesis-deployments.ts). The production
+value was not read for this package.

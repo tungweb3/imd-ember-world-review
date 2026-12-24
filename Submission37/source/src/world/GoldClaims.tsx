@@ -1,0 +1,62 @@
+import {useCallback,useEffect,useRef,useState} from 'react';
+import {useWorldText} from './i18n.tsx';
+import {claimGold,fetchGoldClaims,type GoldClaimResult,type GoldClaimsRead} from './goldClaimsClient.ts';
+import {GOLD_CLAIM_PROGRAMS,type GoldClaimProgram,type GoldClaimProgramId,type GoldClaimView,type GoldClaimWait} from '../shared/goldClaims.ts';
+
+/** NFT 持有者領 GOLD (the top of the wallet drawer, signed-in wallets only). One card for each programme with its own
+ *  Claim button; the GOLD arrives when the button is pressed, never by itself. It opens by itself when there is something
+ *  to claim and is one line otherwise. Nothing is shown before the server has answered or while the feature is closed. */
+type Notice={program:GoldClaimProgramId;result:GoldClaimResult};
+const WAITING_SHOWN=6;
+const n=(v:number)=>v.toLocaleString('en-US');
+/** The GOLD that can be claimed now. */
+export const claimableGold=(read:GoldClaimsRead|null):number=>read?.kind==='ok'?GOLD_CLAIM_PROGRAMS.reduce((sum,p)=>{const v=read.views[p.id];return sum+(v.state==='ok'?v.claimable.length*p.gold:0);},0):0;
+export function GoldClaimsView({read,busy,notice,open,onOpen,onClaim,onCheck}:{read:GoldClaimsRead|null;busy:GoldClaimProgramId|'check'|null;notice:Notice|null;open:boolean;onOpen:(open:boolean)=>void;onClaim:(p:GoldClaimProgramId)=>void;onCheck:()=>void}){
+  const {text}=useWorldText();
+  if(!read||read.kind==='closed')return null;
+  const total=claimableGold(read),unknown=read.kind==='failed'||GOLD_CLAIM_PROGRAMS.some(p=>read.views[p.id].state==='unavailable');
+  const why=(r:GoldClaimWait)=>r==='not-agent'?text('還沒登記成 IMD agent','not registered as an IMD agent yet'):r==='offline-24h'?text('超過 24 小時沒上線','offline for more than 24 hours'):text('還沒在你名下上線過','not seen online under this wallet yet');
+  const problem=(code:string)=>code==='OWNERSHIP_UNAVAILABLE'?text('暫時讀不到鏈上資料，這次沒有領取。請稍後再試。','Chain data could not be read, so nothing was claimed. Try again shortly.')
+    :code==='RATE_LIMITED'?text('按得太快了，請等一分鐘再試。','Too many tries. Wait a minute and try again.')
+    :code==='AUTH_REQUIRED'||code==='SESSION_EXPIRED'?text('登入已過期，請重新登入錢包。','Your sign-in has expired. Sign in with your wallet again.')
+    :code==='NO_ANSWER'?text('沒有收到回覆。請按「重新檢查」看結果；同一隻 NFT 不會重複入帳。','No answer arrived. Press Check again to see the result; an NFT is never credited twice.')
+    :text('暫時不能領取，請稍後再試。','Claiming is not available right now. Try again later.');
+  const card=(p:GoldClaimProgram,view:GoldClaimView)=>{
+    const imd=p.id==='imd-agent',ok=view.state==='ok'?view:null,ready=ok?.claimable.length??0,mine=notice?.program===p.id?notice.result:null;
+    const units=(k:number)=>imd?text(`${n(k)} 個席位`,`${n(k)} ${k===1?'seat':'seats'}`):text(`${n(k)} 隻`,`${n(k)} CloneX`);
+    return <li key={p.id} className="gold-claim">
+      <p className="gold-claim-title"><strong>{imd?text('IMD active agent','Active IMD agent'):'CloneX · MURAKAMI DRIP'}</strong><span>{imd?text(`每個席位 ${n(p.gold)} GOLD`,`${n(p.gold)} GOLD a seat`):text(`每隻 ${n(p.gold)} GOLD`,`${n(p.gold)} GOLD each`)}</span></p>
+      {!ok?<p className="small-note" role="status">{text('暫時讀不到鏈上資料，無法確認你的持有。','Chain data could not be read, so your holdings are not known right now.')}</p>:<>
+        {ready>0?<button className="primary" disabled={busy!==null} onClick={()=>onClaim(p.id)}>{busy===p.id?text('領取中…','Claiming…'):text(`領取 ${n(ready*p.gold)} GOLD（${units(ready)}）`,`Claim ${n(ready*p.gold)} GOLD (${units(ready)})`)}</button>
+          :<p className="small-note">{ok.used.length?text('可以領的都已經領過了。','Everything you can claim has been claimed.'):imd?text('目前沒有可以領的席位。','No seat can be claimed right now.'):text('這個錢包沒有 MURAKAMI DRIP 的 CloneX。','This wallet has no CloneX with MURAKAMI DRIP.')}</p>}
+        {ready>0&&ok.used.length>0&&<p className="small-note">{text(`已經領過：${units(ok.used.length)}`,`Already claimed: ${units(ok.used.length)}`)}</p>}
+        {ok.waiting.length>0&&<><p className="small-note">{text('還不能領的席位：','Seats that cannot be claimed yet:')}</p><ul className="gold-claim-waiting">{ok.waiting.slice(0,WAITING_SHOWN).map(w=><li key={w.id}>#{w.id} {why(w.reason)}</li>)}{ok.waiting.length>WAITING_SHOWN&&<li>{text(`還有 ${ok.waiting.length-WAITING_SHOWN} 個`,`and ${ok.waiting.length-WAITING_SHOWN} more`)}</li>}</ul></>}
+        {!ok.complete&&<p className="small-note">{text('這次沒能查完全部，可能還有沒列出的。可以先領這些，稍後再檢查。','Not everything could be checked, so some may be missing. You can claim these now and check again later.')}</p>}
+      </>}
+      {mine&&<p className="gold-claim-result" role="status" data-ok={mine.kind==='ok'}>{mine.kind==='failed'?problem(mine.code):mine.tokens>0?text(`已入帳 ${n(mine.gold)} GOLD（${units(mine.tokens)}）`,`${n(mine.gold)} GOLD credited (${units(mine.tokens)})`):text('沒有新的可以領。','There was nothing new to claim.')}</p>}
+    </li>;
+  };
+  return <details className="gold-claims" open={open} onToggle={e=>onOpen(e.currentTarget.open)}>
+    <summary><h3>{text('NFT 持有者領 GOLD','GOLD for NFT holders')}</h3>{total>0?<span>{text(`可領 ${n(total)} GOLD`,`${n(total)} GOLD ready`)}</span>:unknown&&<span>{text('暫時查不到','Not known right now')}</span>}</summary>
+    <p className="small-note">{text('每隻 NFT 只能領一次，換了主人也不能再領。','Each NFT can be claimed once, even after it changes hands.')}</p>
+    {read.kind==='failed'?<p className="small-note" role="status">{read.code==='RATE_LIMITED'||read.code==='AUTH_REQUIRED'||read.code==='SESSION_EXPIRED'?problem(read.code):text('暫時查不到，請稍後重新檢查。','This could not be checked. Try again shortly.')}</p>
+      :<ul className="gold-claim-list">{GOLD_CLAIM_PROGRAMS.map(p=>card(p,read.views[p.id]))}</ul>}
+    <button className="gold-claims-check" disabled={busy!==null} onClick={onCheck}>{busy==='check'?text('檢查中…','Checking…'):text('重新檢查','Check again')}</button>
+  </details>;
+}
+/** Mount with the signed-in wallet as `key`, so another wallet never sees this one's answer. */
+export function GoldClaims(){
+  const [read,setRead]=useState<GoldClaimsRead|null>(null),[busy,setBusy]=useState<GoldClaimProgramId|'check'|null>(null),[notice,setNotice]=useState<Notice|null>(null),[open,setOpen]=useState(false),live=useRef(true);
+  useEffect(()=>{live.current=true;void fetchGoldClaims().then(r=>{if(!live.current)return;setRead(r);setOpen(claimableGold(r)>0);});return()=>{live.current=false;};},[]);
+  const check=useCallback(()=>{setBusy('check');setNotice(null);void fetchGoldClaims().then(r=>{if(!live.current)return;setRead(r);setBusy(null);});},[]);
+  const claim=useCallback((program:GoldClaimProgramId)=>{
+    setBusy(program);setNotice(null);
+    void claimGold(program).then(result=>{
+      if(result.kind==='ok'&&result.tokens>0)window.dispatchEvent(new Event('world:gold-changed'));   // the balance display reads again
+      if(!live.current)return;
+      if(result.kind==='ok')setRead(r=>r?.kind==='ok'?{kind:'ok',views:{...r.views,[program]:result.view}}:r);
+      setNotice({program,result});setBusy(null);
+    });
+  },[]);
+  return <GoldClaimsView read={read} busy={busy} notice={notice} open={open} onOpen={setOpen} onClaim={claim} onCheck={check}/>;
+}

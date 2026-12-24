@@ -1,0 +1,814 @@
+diff --git a/migrations/0029_house_looks.sql b/migrations/0029_house_looks.sql
+index 9d7d8fc..7a95444 100644
+--- a/migrations/0029_house_looks.sql
++++ b/migrations/0029_house_looks.sql
+@@ -8,8 +8,11 @@
+ -- below would never have let such a row in, it can be neither changed nor replaced afterwards, and it would stop the
+ -- release for good. The count goes into a table that takes only 0, so the migration fails here and nothing after
+ -- this point is run.
++-- Swarm e9fa8dda finding 4: the release also writes fixed ids (house-look-s1-v1-v1 ...), and id is the primary key, so a
++-- row that holds such an id under any other product name would stop the release just the same. The count, the
++-- baseline rule and the price rule below therefore look at the id as well as at the product name.
+ CREATE TABLE IF NOT EXISTS house_look_apply_guard (found INTEGER NOT NULL CHECK(found=0));
+-INSERT INTO house_look_apply_guard(found) SELECT COUNT(*) FROM world_gold_products WHERE product LIKE 'house-look-%';
++INSERT INTO house_look_apply_guard(found) SELECT COUNT(*) FROM world_gold_products WHERE product LIKE 'house-look-%' OR id LIKE 'house-look-%';
+ DROP TABLE house_look_apply_guard;
+ CREATE TABLE world_house_looks (
+  wallet TEXT PRIMARY KEY NOT NULL CHECK(wallet GLOB '0x[0-9a-f]*' AND length(wallet)=42),
+@@ -29,14 +32,14 @@ CREATE TABLE house_look_release_actions (
+ );
+ CREATE TRIGGER house_look_release_baseline BEFORE INSERT ON house_look_release_actions BEGIN
+  SELECT CASE WHEN EXISTS(SELECT 1 FROM house_look_release_actions)
+- OR EXISTS(SELECT 1 FROM world_gold_products WHERE product LIKE 'house-look-%')
++ OR EXISTS(SELECT 1 FROM world_gold_products WHERE product LIKE 'house-look-%' OR id LIKE 'house-look-%')
+  THEN RAISE(ABORT,'HOUSE_LOOK_RELEASE_BASELINE_CHANGED') END;
+ END;
+ -- The price is fixed in the database, not only in code: no row for a house look can be written before the release
+ -- action, for a look outside the catalogue, as anything but a service, or at any price but 6,000 GOLD. This also
+ -- binds the World GOLD administrator command, which may still publish a later version of a look (to close or reopen
+ -- its sale) but only at this price. An order is quoted from the newest row, so no order can carry another price.
+-CREATE TRIGGER house_look_products_fixed BEFORE INSERT ON world_gold_products WHEN NEW.product LIKE 'house-look-%' BEGIN
++CREATE TRIGGER house_look_products_fixed BEFORE INSERT ON world_gold_products WHEN NEW.product LIKE 'house-look-%' OR NEW.id LIKE 'house-look-%' BEGIN
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM house_look_release_actions)
+  OR NEW.product NOT IN ('house-look-s1-v1','house-look-s2-v1','house-look-s3-v1','house-look-s4-v1','house-look-s5-v1')
+  OR NEW.kind IS NOT 'service' OR NEW.embeo IS NOT NULL OR CAST(NEW.gold AS TEXT) IS NOT '6000'
+diff --git a/migrations/0030_clonex_pods.sql b/migrations/0030_clonex_pods.sql
+index 502530a..61060f0 100644
+--- a/migrations/0030_clonex_pods.sql
++++ b/migrations/0030_clonex_pods.sql
+@@ -8,8 +8,11 @@
+ -- below would never have let such a row in, it can be neither changed nor replaced afterwards, and it would stop the
+ -- release for good. The count goes into a table that takes only 0, so the migration fails here and nothing after
+ -- this point is run.
++-- Swarm e9fa8dda finding 4: the release also writes fixed ids (clonex-exopod-v1-v1, clonex-luxpod-v1-v1), and id is the
++-- primary key, so a row that holds such an id under any other product name would stop the release just the same. The
++-- count, the baseline rule and the price rule below therefore look at the id as well as at the product name.
+ CREATE TABLE IF NOT EXISTS clonex_pod_apply_guard (found INTEGER NOT NULL CHECK(found=0));
+-INSERT INTO clonex_pod_apply_guard(found) SELECT COUNT(*) FROM world_gold_products WHERE product LIKE 'clonex-%';
++INSERT INTO clonex_pod_apply_guard(found) SELECT COUNT(*) FROM world_gold_products WHERE product LIKE 'clonex-%' OR id LIKE 'clonex-%';
+ DROP TABLE clonex_pod_apply_guard;
+ CREATE TABLE clonex_pod_release_actions (
+  id TEXT PRIMARY KEY,
+@@ -19,14 +22,14 @@ CREATE TABLE clonex_pod_release_actions (
+ );
+ CREATE TRIGGER clonex_pod_release_baseline BEFORE INSERT ON clonex_pod_release_actions BEGIN
+  SELECT CASE WHEN EXISTS(SELECT 1 FROM clonex_pod_release_actions)
+- OR EXISTS(SELECT 1 FROM world_gold_products WHERE product LIKE 'clonex-%')
++ OR EXISTS(SELECT 1 FROM world_gold_products WHERE product LIKE 'clonex-%' OR id LIKE 'clonex-%')
+  THEN RAISE(ABORT,'CLONEX_POD_RELEASE_BASELINE_CHANGED') END;
+ END;
+ -- The price is fixed in the database, not only in code: no row for a ship unlock can be written before the release
+ -- action, for a ship outside the catalogue, as anything but a service, or at any price but 600 GOLD (EXOPOD) and
+ -- 6,000 GOLD (LUXPOD). This also binds the World GOLD administrator command, which may still publish a later version
+ -- (to close or reopen the sale) but only at this price. An order is quoted from the newest row, so none carries another.
+-CREATE TRIGGER clonex_pod_products_fixed BEFORE INSERT ON world_gold_products WHEN NEW.product LIKE 'clonex-%' BEGIN
++CREATE TRIGGER clonex_pod_products_fixed BEFORE INSERT ON world_gold_products WHEN NEW.product LIKE 'clonex-%' OR NEW.id LIKE 'clonex-%' BEGIN
+  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM clonex_pod_release_actions)
+  OR NEW.kind IS NOT 'service' OR NEW.embeo IS NOT NULL
+  OR CAST(NEW.gold AS TEXT) IS NOT CASE NEW.product WHEN 'clonex-exopod-v1' THEN '600' WHEN 'clonex-luxpod-v1' THEN '6000' ELSE '' END
+diff --git a/server/clone-pods.ts b/server/clone-pods.ts
+index f6bafb5..01e9262 100644
+--- a/server/clone-pods.ts
++++ b/server/clone-pods.ts
+@@ -1,8 +1,8 @@
+-import {decodeFunctionResult,encodeFunctionData} from 'viem';
++import {decodeFunctionResult,encodeFunctionData,multicall3Abi} from 'viem';
+ import type {D1Database} from './d1.ts';
+ import {API_HEADERS,LimiterMissing} from './world-api.ts';
+ import {readSession} from './auth.ts';
+-import {rpc,OwnershipUnavailable,CHAIN_TIMEOUT_MS,type ChainAccess} from './ownership.ts';
++import {rpc,OwnershipUnavailable,CHAIN_TIMEOUT_MS,MULTICALL3,type ChainAccess} from './ownership.ts';
+ import type {WaitUntil} from './gateway.ts';
+ import {livePaidOrder} from './house-looks.ts';
+ import type {GoldDeliveryProvider} from './world-gold-delivery.ts';
+@@ -11,8 +11,16 @@ import {CLONE_PODS,CLONE_POD_CONTRACT,CLONE_POD_PRODUCTS,clonePodById,clonePodBy
+ // - The wallet is only ever the signed-in session's; the browser never names an address or claims a holding.
+ // - A ship is unlocked by the wallet's live paid GOLD order for it (kept for good), or by a balance of its NFT read now
+ //   from mainnet: one eth_call of balanceOfBatch. An answer is reused for HOLDING_TTL_MS, a failed read never is.
++// - Delegated wallets (owner 2026-12-23: 「delegate 錢包的支援也幫我加上去」). When the wallet itself does not hold the ship,
++//   the delegate.xyz registries are asked which vaults delegated to it, and those vaults' balances are read (podsDelegated).
++//   This is a second read under the same rules, with its own kept answer and its own budget: the wallet's share and the
++//   shared budget are counted under keys of their own, so no lookup, failed or not, takes a unit from the reads of what
++//   wallets hold themselves. The cabin of a ship the wallet holds itself is served without it. The status route waits
++//   for it only when a ship is neither bought nor held, and shows that ship as "not checked" when it has no answer.
+ // - A wallet has one read in flight at a time: requests that arrive meanwhile wait for it. Each read spends the wallet's
+ //   own share (20 a minute) before one unit of the budget all wallets share, so one wallet cannot use up the budget.
++//   A read settles within READING_DEADLINE_MS, and one that was replaced all the same stops at its next step and
++//   keeps nothing (Swarm e9fa8dda finding 5).
+ // - Fail closed: no answer from the chain is "not checked" (503 for the cabin), never "holds nothing" and never access.
+ // - Nothing here writes to the database, or debits or credits GOLD: buying is the GOLD panel's own signed order.
+ // Routes (worker/app.ts, only when CLONEX_PODS is 'enabled'; the GOLD unlock is sold only with CLONEX_PODS_SALES and the
+@@ -24,6 +32,11 @@ export const HOLDING_TTL_MS=30_000,HOLDING_CACHE_MAX=512;
+ /** A request waits this long, on its own timer, for a read another request started (the chain call's own bound and a
+  *  little). A read older than READING_MAX_AGE_MS is presumed lost with the request that started it: the next reads again. */
+ export const READING_WAIT_MS=CHAIN_TIMEOUT_MS+2_000,READING_MAX_AGE_MS=CHAIN_TIMEOUT_MS+5_000;
++/** A whole read (the two limiter calls, which have no bound of their own, and the chain call) settles within this, as
++ *  "not checked" when it has no answer by then. It is shorter than READING_MAX_AGE_MS, so a read is no longer running
++ *  at the age at which the next request presumes it lost (Swarm e9fa8dda finding 5). A lookup of delegations makes two
++ *  chain calls inside this one bound: when they need longer together, the lookup is "not checked". */
++export const READING_DEADLINE_MS=CHAIN_TIMEOUT_MS+3_000;
+ export type Holding=Readonly<Record<ClonePodId,boolean>>;
+ export type HoldingCache=Map<string,{at:number;held:Holding}>;
+ /** The part of an R2 bucket binding used here. */
+@@ -46,6 +59,58 @@ export async function podsHeld(chain:ChainAccess,wallet:string):Promise<Holding>
+   if(counts.length!==CLONE_PODS.length)throw new OwnershipUnavailable();
+   return {exo:counts[0]>0n,lux:counts[1]>0n};
+ }
++/** delegate.xyz on Ethereum mainnet: the v2 DelegateRegistry and the v1 DelegationRegistry (source verified on Sourcify,
++ *  read 2026-12-23). v2 does not read v1, so both are asked: that day 163 of the 1,233 holders of the two ships had
++ *  delegated their wallet, 75 of them in v1 only. */
++export const DELEGATE_V2='0x00000000000000447e69651d841bd8d104bed493',DELEGATE_V1='0x00000000000076a84fef008cdabe6409d2fe638b';
++/** The registries' answer is read only up to this many hex characters (about 500 delegations to one wallet). A longer
++ *  one is "not checked": nothing is decoded, no vault is asked. */
++export const DELEGATIONS_ANSWER_MAX=250_000;
++const INCOMING=[{type:'function',name:'getIncomingDelegations',stateMutability:'view',inputs:[{name:'to',type:'address'}],outputs:[{name:'',type:'tuple[]',components:[
++  {name:'type_',type:'uint8'},{name:'to',type:'address'},{name:'from',type:'address'},{name:'rights',type:'bytes32'},{name:'contract_',type:'address'},{name:'tokenId',type:'uint256'},{name:'amount',type:'uint256'}]}]}] as const;
++const BY_DELEGATE=[{type:'function',name:'getDelegationsByDelegate',stateMutability:'view',inputs:[{name:'delegate',type:'address'}],outputs:[{name:'',type:'tuple[]',components:[
++  {name:'type_',type:'uint8'},{name:'vault',type:'address'},{name:'delegate',type:'address'},{name:'contract_',type:'address'},{name:'tokenId',type:'uint256'}]}]}] as const;
++/** DelegationType in both registries: 1 the whole wallet, 2 one contract. One token is 3 in v1 (TOKEN) and, for an
++ *  ERC-1155, 5 in v2 (v2's 3 and 4 are ERC-721 and ERC-20, which these ships are not). */
++const WHOLE_WALLET=1,ONE_CONTRACT=2,V1_TOKEN=3,V2_ERC1155=5,FULL_RIGHTS='0x'+'0'.repeat(64);
++/** The ships that vaults lend this wallet: a vault that delegated to it (its whole wallet, the ship contract, or that one
++ *  token) and holds the ship's NFT now. Both registries list only delegations in force. A v2 delegation limited to
++ *  named rights does not count. Two eth_calls at most: both registries in one Multicall3 call, then the vaults'
++ *  balances; `gone` is asked between them (holding() below). Anything but whole answers is OwnershipUnavailable. */
++export async function podsDelegated(chain:ChainAccess,wallet:string,gone:()=>boolean=()=>false):Promise<Holding>{
++  const to=wallet.toLowerCase() as `0x${string}`,same=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
++  const asked=await rpc(chain,'eth_call',[{to:MULTICALL3,data:encodeFunctionData({abi:multicall3Abi,functionName:'aggregate3',args:[[
++    {target:DELEGATE_V2,allowFailure:false,callData:encodeFunctionData({abi:INCOMING,functionName:'getIncomingDelegations',args:[to]})},
++    {target:DELEGATE_V1,allowFailure:false,callData:encodeFunctionData({abi:BY_DELEGATE,functionName:'getDelegationsByDelegate',args:[to]})}]]})},'latest']);
++  if(asked.error!==undefined||typeof asked.result!=='string'||asked.result.length>DELEGATIONS_ANSWER_MAX)throw new OwnershipUnavailable();
++  const vaults:`0x${string}`[]=[],ids:bigint[]=[],pods:ClonePod[]=[],seen=new Set<string>();
++  const lends=(vault:string,covers:(pod:ClonePod)=>boolean)=>{
++    for(const pod of CLONE_PODS){
++      const v=vault.toLowerCase() as `0x${string}`,key=pod.id+v;
++      if(v===to||seen.has(key)||!covers(pod))continue;
++      seen.add(key);vaults.push(v);ids.push(BigInt(pod.tokenId));pods.push(pod);
++    }
++  };
++  try{
++    const out=decodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',data:asked.result as `0x${string}`});
++    if(out.length!==2||!out[0].success||!out[1].success)throw new OwnershipUnavailable();
++    for(const d of decodeFunctionResult({abi:INCOMING,functionName:'getIncomingDelegations',data:out[0].returnData}))
++      if(same(d.to,to)&&d.rights===FULL_RIGHTS)lends(d.from,pod=>d.type_===WHOLE_WALLET||(same(d.contract_,CLONE_POD_CONTRACT)&&
++        (d.type_===ONE_CONTRACT||(d.type_===V2_ERC1155&&d.tokenId===BigInt(pod.tokenId)&&d.amount>0n))));
++    for(const d of decodeFunctionResult({abi:BY_DELEGATE,functionName:'getDelegationsByDelegate',data:out[1].returnData}))
++      if(same(d.delegate,to))lends(d.vault,pod=>d.type_===WHOLE_WALLET||(same(d.contract_,CLONE_POD_CONTRACT)&&
++        (d.type_===ONE_CONTRACT||(d.type_===V1_TOKEN&&d.tokenId===BigInt(pod.tokenId)))));
++  }catch{throw new OwnershipUnavailable();}
++  if(!vaults.length)return {exo:false,lux:false};
++  if(gone())throw new OwnershipUnavailable();
++  const {result,error}=await rpc(chain,'eth_call',[{to:CLONE_POD_CONTRACT,data:encodeFunctionData({abi:BALANCES,functionName:'balanceOfBatch',args:[vaults,ids]})},'latest']);
++  if(error!==undefined||typeof result!=='string')throw new OwnershipUnavailable();
++  let counts:readonly bigint[];
++  try{counts=decodeFunctionResult({abi:BALANCES,functionName:'balanceOfBatch',data:result as `0x${string}`});}catch{throw new OwnershipUnavailable();}
++  if(counts.length!==vaults.length)throw new OwnershipUnavailable();
++  const lent=(pod:ClonePod)=>pods.some((p,i)=>p===pod&&counts[i]>0n);
++  return {exo:lent(CLONE_PODS[0]),lux:lent(CLONE_PODS[1])};
++}
+ /** The ships a wallet unlocked with GOLD: its live paid orders (a failed or refunded delivery does not count). */
+ export async function podsUnlocked(db:D1Database,wallet:string):Promise<Holding>{
+   const rows=(await db.prepare(`SELECT value product FROM json_each(?2) WHERE ${livePaidOrder('?1','value')}`).bind(wallet.toLowerCase(),JSON.stringify(CLONE_POD_PRODUCTS)).all<{product:string}>()).results;
+@@ -74,13 +139,17 @@ class Busy extends Error{}
+  *  error and never rejects, so one that nobody waits for any more leaves nothing unhandled. */
+ type Reading={at:number;read:Promise<Holding|Error>};
+ const READINGS=new WeakMap<HoldingCache,Map<string,Reading>>(),LATE=Symbol('late');
+-async function holding(wallet:string,deps:ClonePodsDeps):Promise<Holding>{
++/** What the chain says of a wallet: by default the ships it holds, kept in deps.cache and counted under `budget`;
++ *  lending() below gives the read, the cache and the budget for what vaults lend it. Each cache has its own reads in
++ *  flight. */
++type ChainRead=(chain:ChainAccess,wallet:string,gone:()=>boolean)=>Promise<Holding>;
++async function holding(wallet:string,deps:ClonePodsDeps,cache:HoldingCache=deps.cache,chainRead:ChainRead=podsHeld,budget='chain:clonex-pods'):Promise<Holding>{
+   // The clock is read here, on entry, and never taken from the start of the request (Swarm 6980dc85 finding 1): a
+   // request spends its own time in D1 before it gets here, so the request-start times of one wallet's requests are not
+   // the order in which they arrive. This clock is, and the read and the kept answer are stamped with it.
+-  const now=(deps.now??Date.now)(),kept=deps.cache.get(wallet);
++  const now=(deps.now??Date.now)(),kept=cache.get(wallet);
+   if(kept&&now>=kept.at&&now-kept.at<HOLDING_TTL_MS)return kept.held;
+-  let readings=READINGS.get(deps.cache);if(!readings)READINGS.set(deps.cache,readings=new Map());
++  let readings=READINGS.get(cache);if(!readings)READINGS.set(cache,readings=new Map());
+   const map=readings,running=map.get(wallet);
+   // A read of this wallet is already in flight: wait for it and take its answer, spending nothing. The read belongs to
+   // the request that started it (kept alive by that request's waitUntil), so the wait is bounded on this request's own
+@@ -93,21 +162,45 @@ async function holding(wallet:string,deps:ClonePodsDeps):Promise<Holding>{
+     if(out instanceof Error)throw out;
+     return out;
+   }
+-  const read=(async():Promise<Holding|Error>=>{
++  // Swarm e9fa8dda finding 5. `gone` is true once this read is no longer the wallet's current one: it settled at its
++  // deadline (and so left the map), or a later request took it for lost and started its own. It is only asked after
++  // an await, when `entry` below is set and in the map. A read that is gone spends nothing more, does not call the
++  // chain, and does not write the kept answer: the newer read's answer and stamp stay.
++  let deadline:ReturnType<typeof setTimeout>|undefined;
++  const gone=()=>map.get(wallet)!==entry;
++  const work=(async():Promise<Holding|Error>=>{
+     try{
+       // The wallet's own share first (AUTH_LIMITER under this key: 20 a minute), then one unit of the budget every chain
+-      // read of this feature shares. A refusal of either is "not checked", as a failed read is; a wallet past its own
++      // read of this kind shares. A refusal of either is "not checked", as a failed read is; a wallet past its own
+       // share takes nothing from the shared budget.
+-      if(deps.allow&&!(await deps.allow('home','chain:clonex-pods:'+wallet)&&await deps.allow('code','chain:clonex-pods')))return new Busy();
+-      const held=await podsHeld(deps.chain,wallet);
+-      deps.cache.delete(wallet);deps.cache.set(wallet,{at:now,held});
+-      while(deps.cache.size>HOLDING_CACHE_MAX)deps.cache.delete(deps.cache.keys().next().value!);
++      if(deps.allow){
++        if(!await deps.allow('home',budget+':'+wallet)||gone())return new Busy();
++        if(!await deps.allow('code',budget)||gone())return new Busy();
++      }
++      const held=await chainRead(deps.chain,wallet,gone);
++      if(gone())return held;
++      cache.delete(wallet);cache.set(wallet,{at:now,held});
++      while(cache.size>HOLDING_CACHE_MAX)cache.delete(cache.keys().next().value!);
+       return held;
+     }catch(e){return e instanceof Error?e:new Error(String(e));}
+-  })(),entry:Reading={at:now,read};
++  })();
++  const read=Promise.race([work,new Promise<Error>(done=>{
++    deadline=setTimeout(()=>done(new Busy()),READING_DEADLINE_MS);
++    (deadline as {unref?:()=>void}).unref?.();   // on Node (the tests) the timer does not hold the process open
++  })]).finally(()=>clearTimeout(deadline));
++  const entry:Reading={at:now,read};
+   map.set(wallet,entry);void read.then(()=>{if(map.get(wallet)===entry)map.delete(wallet);});deps.waitUntil?.(read);
+   const out=await read;if(out instanceof Error)throw out;return out;
+ }
++/** What vaults lend the wallet (podsDelegated), through holding()'s rules: its own kept answers beside deps.cache (per
++ *  isolate, like it), one lookup in flight a wallet, and for each lookup the wallet's share and a unit of the shared
++ *  budget, both under LENT_BUDGET and so apart from the reads of what wallets hold themselves. */
++export const LENT_BUDGET='chain:clonex-lent';
++const LENT=new WeakMap<HoldingCache,HoldingCache>();
++function lending(wallet:string,deps:ClonePodsDeps):Promise<Holding>{
++  let cache=LENT.get(deps.cache);if(!cache)LENT.set(deps.cache,cache=new Map());
++  return holding(wallet,deps,cache,podsDelegated,LENT_BUDGET);
++}
+ export async function handleClonePods(request:Request,deps:ClonePodsDeps):Promise<Response|null>{
+   const path=new URL(request.url).pathname,cabin=path.startsWith(CABIN_PATH);
+   if(path!==PODS_PATH&&!cabin)return null;
+@@ -126,13 +219,18 @@ export async function handleClonePods(request:Request,deps:ClonePodsDeps):Promis
+     const wallet=session.address.toLowerCase(),gold=await podsUnlocked(db,wallet);
+     if(!cabin){
+       let nft:Holding={exo:false,lux:false},checked=true;
+-      if(!(gold.exo&&gold.lux))try{nft=await holding(wallet,deps);}catch(e){if(!(e instanceof OwnershipUnavailable||e instanceof Busy))throw e;checked=false;}
++      // The wallet's own ships first; vaults are asked only for a ship it neither bought nor holds. If that second read
++      // has no answer, the ships it holds still show and the rest is "not checked" (the page then offers no sale).
++      if(!(gold.exo&&gold.lux))try{
++        nft=await holding(wallet,deps);
++        if(!((gold.exo||nft.exo)&&(gold.lux||nft.lux))){const lent=await lending(wallet,deps);nft={exo:nft.exo||lent.exo,lux:nft.lux||lent.lux};}
++      }catch(e){if(!(e instanceof OwnershipUnavailable||e instanceof Busy))throw e;checked=false;}
+       return reply(200,{signedIn:true,checked,nft,gold,price:PRICE,onSale:await podsOnSale(db,deps.ready===true)});
+     }
+     if(!gold[pod!.id]){
+-      let held:Holding;
+-      try{held=await holding(wallet,deps);}catch(e){if(e instanceof OwnershipUnavailable||e instanceof Busy)return fail(503,'OWNERSHIP_UNAVAILABLE',{'Retry-After':'30'});throw e;}
+-      if(!held[pod!.id])return fail(403,'POD_LOCKED');
++      let held:boolean;
++      try{held=(await holding(wallet,deps))[pod!.id]||(await lending(wallet,deps))[pod!.id];}catch(e){if(e instanceof OwnershipUnavailable||e instanceof Busy)return fail(503,'OWNERSHIP_UNAVAILABLE',{'Retry-After':'30'});throw e;}
++      if(!held)return fail(403,'POD_LOCKED');
+     }
+     const file=await deps.cabins?.get(pod!.object);
+     if(!file?.body)return fail(503,'CABIN_UNAVAILABLE');
+diff --git a/src/world/WorldApp.tsx b/src/world/WorldApp.tsx
+index cf07dd1..99bdafd 100644
+--- a/src/world/WorldApp.tsx
++++ b/src/world/WorldApp.tsx
+@@ -56,7 +56,7 @@ import {commonsBadges,type MyCommons} from './commonsClient.ts';
+ import {readLife,saveLife,lifeXp,visitedHome,toggleFav,isFav,FAV_MAX,FOLK_OF_MODEL,type FolkId,type LifeState} from './life.ts';
+ import {HouseLooks} from './HouseLooks.tsx';
+ import type {HouseLookId} from '../shared/houseLooks.ts';
+-import {fetchShownLooks,fetchMyLooks,showMyLook,type MyLooks} from './houseLooksClient.ts';
++import {shownLooksReader,fetchMyLooks,showMyLook,type MyLooks} from './houseLooksClient.ts';
+ import {readToday,completeTask,worldXp,placeOfDay,taipeiDay,type TaskId} from './today.ts';
+ import {welcomeFor,isFirstVisit,markSeen,stripKey,readVisited,recordVisit,visitOf,visitCount,inFrosthollow,PLACE_TOTAL,STRIP_IDLE_MS,TUCKED_MS,WHERE_MS,type PlaceId} from './firstRun.ts';
+ import {drawerHeading,placeEdge,standingAt,landing} from './arrival.ts';
+@@ -243,7 +243,8 @@ function WorldContent(){
+   // look for drawing the town, and the signed-in wallet's own looks. All of it is empty while the server routes are closed.
+   const [tryLook,setTryLook]=useState<HouseLookId|'original'|null>(null),[shownLooks,setShownLooks]=useState<ReadonlyMap<string,HouseLookId>>(NO_SHOWN),[myLooks,setMyLooks]=useState<MyLooks|null>(null);
+   const looksOn=playOn('houselook');
+-  const reloadLooks=useCallback(()=>{if(looksOn)void fetchShownLooks().then(read=>{if(read)setShownLooks(read);});},[looksOn]);
++  const loadLooks=useMemo(()=>shownLooksReader(setShownLooks),[]);
++  const reloadLooks=useCallback((fresh=false)=>{if(looksOn)void loadLooks(fresh);},[looksOn,loadLooks]);
+   useEffect(()=>{reloadLooks();},[reloadLooks]);
+   // 今日小鎮 (today.ts, behind the play switch): today's three ticks and the XP, kept in this browser.
+   const todayOn=playOn('today'),[today,setToday]=useState(()=>readToday(Date.now())),todayNow=useRef(today),[todayFlash,setTodayFlash]=useState(0);
+@@ -455,7 +456,7 @@ function WorldContent(){
+   useEffect(()=>{if(!homeOpen)setTryLook(null);},[homeOpen]);
+   // The signed-in owner's looks: read when the home drawer opens and again when the GOLD panel closes (a purchase).
+   useEffect(()=>{if(!looksOn||!signedHome){setMyLooks(null);return;}if(!homeOpen||gold)return;let live=true;void fetchMyLooks().then(v=>{if(live)setMyLooks(v);});return()=>{live=false;};},[looksOn,signedHome?.owner,homeOpen,gold]);
+-  const useLook=useCallback((id:HouseLookId|null)=>{void showMyLook(id).then(v=>{if(!v)return;setMyLooks(v);setTryLook(null);reloadLooks();});},[reloadLooks]);
++  const useLook=useCallback((id:HouseLookId|null)=>{void showMyLook(id).then(v=>{if(!v)return;setMyLooks(v);setTryLook(null);reloadLooks(true);});},[reloadLooks]);
+   // The wallet's account (connected by the sign-in click, or already granted) becomes the viewed wallet too.
+   useEffect(()=>{const a=authState.account;if(a){setAddress(a);saveAddress(a);}},[authState.account]);
+   const useAddress=(v:string)=>{if(!isAddress(v)){setWalletError(text('這不是有效的錢包地址。','That is not a valid wallet address.'));return;}setWalletError(null);setAddress(v.trim().toLowerCase());saveAddress(v);};
+diff --git a/src/world/houseLooksClient.ts b/src/world/houseLooksClient.ts
+index 5293516..617fef6 100644
+--- a/src/world/houseLooksClient.ts
++++ b/src/world/houseLooksClient.ts
+@@ -22,13 +22,16 @@ export const SHOWN_PAGE_RETRY_MS:readonly number[]=Object.freeze([400,1200]);
+ /** Every wallet's shown look: all the pages, or null. The read is all or nothing (Swarm 6980dc85 finding 2): a list
+  *  cut short would draw the wallets of the missing pages with the original house, so when a page cannot be read, the
+  *  cursor cannot be followed or the page limit is reached, the answer is null and the caller keeps what it had. Only
+- *  closed routes (404 on the first page) mean that nobody shows a look. Never throws. */
+-export async function fetchShownLooks(fetcher:typeof fetch=fetch,wait:(ms:number)=>Promise<void>=ms=>new Promise(done=>setTimeout(done,ms))):Promise<Map<string,HouseLookId>|null>{
++ *  closed routes (404 on the first page) mean that nobody shows a look. Never throws.
++ *  `fresh` is for the read that follows the player's own change (Swarm e9fa8dda finding 1): the server lets a browser
++ *  keep each page for 60 s, and a write to /mine does not drop that copy, so a plain read would hand back the list from
++ *  before the change. cache:'reload' goes to the network for every page and replaces the kept copy too. */
++export async function fetchShownLooks(fetcher:typeof fetch=fetch,wait:(ms:number)=>Promise<void>=ms=>new Promise(done=>setTimeout(done,ms)),fresh=false):Promise<Map<string,HouseLookId>|null>{
+   const out=new Map<string,HouseLookId>();
+   // One page: its status, and its body when that is a list (an object whose `looks` is an object).
+   const read=async(after:string|null):Promise<{status:number;list?:{looks:object;next?:unknown}}>=>{
+     try{
+-      const r=await fetcher(after?PATH+'?after='+after:PATH,{headers:{accept:'application/json'}});if(!r.ok)return {status:r.status};
++      const r=await fetcher(after?PATH+'?after='+after:PATH,{headers:{accept:'application/json'},cache:fresh?'reload':'default'});if(!r.ok)return {status:r.status};
+       const body=await r.json() as {looks?:unknown;next?:unknown}|null,looks=body?.looks;
+       return looks&&typeof looks==='object'&&!Array.isArray(looks)?{status:r.status,list:{looks,next:body.next}}:{status:r.status};
+     }catch{return {status:0};}
+@@ -41,13 +44,23 @@ export async function fetchShownLooks(fetcher:typeof fetch=fetch,wait:(ms:number
+     if(!got.list)return null;
+     for(const [wallet,look] of parseShownLooks(got.list))out.set(wallet,look);
+     const next=got.list.next;
+-    if(next===null||next===undefined)return out;
++    // A list ends at a next of null. A first page without the field is a whole list too (a server from before paging);
++    // a page reached through a cursor always has it, so one without is an answer that cannot be followed (Swarm
++    // e9fa8dda finding 3).
++    if(next===null||(next===undefined&&after===null))return out;
+     // The cursor only moves forward. Any other answer cannot be followed, and what was read is not the whole list.
+     if(typeof next!=='string'||!/^0x[0-9a-f]{40}$/.test(next)||(after!==null&&next<=after))return null;
+     after=next;
+   }
+   return null;
+ }
++/** The town's reads of the list, in the order they were started (Swarm e9fa8dda finding 2). A read is applied only when
++ *  it is whole and no later read has been started since: a slow read that began before the player's own change can
++ *  then never replace the newer list. The function returned starts one read; `fresh` as in fetchShownLooks. */
++export function shownLooksReader(apply:(looks:Map<string,HouseLookId>)=>void,read:(fresh:boolean)=>Promise<Map<string,HouseLookId>|null>=fresh=>fetchShownLooks(undefined,undefined,fresh)):(fresh?:boolean)=>Promise<void>{
++  let started=0;
++  return (fresh=false)=>{const mine=++started;return read(fresh).then(looks=>{if(looks&&mine===started)apply(looks);});};
++}
+ export async function fetchMyLooks(fetcher:typeof fetch=fetch):Promise<MyLooks|null>{
+   try{const r=await fetcher(MINE,{credentials:'same-origin',headers:{accept:'application/json'}});return r.ok?parseMyLooks(await r.json()):null;}catch{return null;}
+ }
+diff --git a/src/world/playFlags.ts b/src/world/playFlags.ts
+index 15572f0..784b9b5 100644
+--- a/src/world/playFlags.ts
++++ b/src/world/playFlags.ts
+@@ -4,8 +4,8 @@
+ export const PLAY_FLAGS=['visit','chronicle','today','badges','folk','houselook','life','commons','furnish','regions'] as const;
+ export type PlayFlag=typeof PLAY_FLAGS[number];
+ /** On in every production build (owner, 2026-12-21: 「先上線，但是買房子的功能先關起來」). scripts/deploy.mjs refuses VITE_*
+- *  variables, so a release is this committed list; VITE_WORLD_PLAY still adds to it on local builds. houselook stays off. regions (M11 islands, look only; doors not open) added 2026-12-21: 「目前沒有什麼人用，所以可以先不管順序了」. */
+-export const RELEASED_PLAY:readonly PlayFlag[]=['visit','chronicle','today','badges','folk','life','commons','furnish','regions'];
++ *  variables, so a release is this committed list; VITE_WORLD_PLAY still adds to it on local builds. houselook added 2026-12-23 (owner: 「房子付費功能打開」): the page shows the looks, and selling still needs the two Worker settings (worker/app.ts houseLookSales). regions (M11 islands, look only; doors not open) added 2026-12-21: 「目前沒有什麼人用，所以可以先不管順序了」. */
++export const RELEASED_PLAY:readonly PlayFlag[]=['visit','chronicle','today','badges','folk','houselook','life','commons','furnish','regions'];
+ 
+ export function parsePlay(raw:string|null|undefined):Set<PlayFlag>{
+   const out=new Set<PlayFlag>();
+diff --git a/tests/clone-pods.test.mjs b/tests/clone-pods.test.mjs
+index 6861249..239ad7f 100644
+--- a/tests/clone-pods.test.mjs
++++ b/tests/clone-pods.test.mjs
+@@ -1,24 +1,48 @@
+ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import {readFileSync,readdirSync} from 'node:fs';
+-import {decodeFunctionData,encodeFunctionResult} from 'viem';
++import {decodeFunctionData,encodeFunctionResult,multicall3Abi} from 'viem';
+ import {fixture,W,B,NOW} from './world-gold-audit5-fixture.mjs';
+ import {SESSION_COOKIE,sha256} from '../server/auth.ts';
+ import {reconcileWorldGold} from '../server/world-gold.ts';
+ import {payEconomyOrderGold} from '../server/economy-ledger.ts';
+ import {runGoldServiceJobs} from '../server/world-gold-delivery.ts';
+-import {createClonePodDelivery,handleClonePods,podsHeld,podsOnSale,podsUnlocked,HOLDING_TTL_MS,READING_WAIT_MS,READING_MAX_AGE_MS,PODS_PATH,CABIN_PATH} from '../server/clone-pods.ts';
+-import {CHAIN_TIMEOUT_MS} from '../server/ownership.ts';
++import {createClonePodDelivery,handleClonePods,podsHeld,podsDelegated,podsOnSale,podsUnlocked,DELEGATE_V1,DELEGATE_V2,DELEGATIONS_ANSWER_MAX,LENT_BUDGET,HOLDING_TTL_MS,READING_WAIT_MS,READING_MAX_AGE_MS,READING_DEADLINE_MS,PODS_PATH,CABIN_PATH} from '../server/clone-pods.ts';
++import {CHAIN_TIMEOUT_MS,MULTICALL3} from '../server/ownership.ts';
+ import {CLONE_PODS,CLONE_POD_CONTRACT,clonePodById} from '../src/shared/clonePods.ts';
+ import {createWorker,clonePodSales} from '../worker/app.ts';
+ 
+ const ISSUER='https://imdember.com',TOKEN='t'.repeat(43),TOKEN_B='u'.repeat(43),EXO=clonePodById('exo'),LUX=clonePodById('lux');
+ const BALANCES=[{type:'function',name:'balanceOfBatch',stateMutability:'view',inputs:[{name:'accounts',type:'address[]'},{name:'ids',type:'uint256[]'}],outputs:[{name:'',type:'uint256[]'}]}];
+-function chain(balances){const c={reads:0,mode:'ok',balances,key:'k'};c.fetch=async(url,init)=>{c.reads++;const {method,params}=JSON.parse(init.body);
+- assert.equal(method,'eth_call');assert.equal(params[0].to,CLONE_POD_CONTRACT);assert.equal(params[1],'latest');
+- if(c.mode==='http')return new Response('no',{status:500});if(c.mode==='error')return Response.json({jsonrpc:'2.0',id:1,error:{code:3}});if(c.mode==='empty')return Response.json({jsonrpc:'2.0',id:1,result:'0x'});
+- const {args}=decodeFunctionData({abi:BALANCES,data:params[0].data});assert.deepEqual(args[1],[1n,2n]);
+- const out=args[0].map((a,i)=>BigInt(c.balances[a.toLowerCase()]?.[i]??0));
++// The registries' two lists, as delegate.xyz v2 (getIncomingDelegations) and v1 (getDelegationsByDelegate) return them.
++const INCOMING=[{type:'function',name:'getIncomingDelegations',stateMutability:'view',inputs:[{name:'to',type:'address'}],outputs:[{name:'',type:'tuple[]',components:[
++ {name:'type_',type:'uint8'},{name:'to',type:'address'},{name:'from',type:'address'},{name:'rights',type:'bytes32'},{name:'contract_',type:'address'},{name:'tokenId',type:'uint256'},{name:'amount',type:'uint256'}]}]}];
++const BY_DELEGATE=[{type:'function',name:'getDelegationsByDelegate',stateMutability:'view',inputs:[{name:'delegate',type:'address'}],outputs:[{name:'',type:'tuple[]',components:[
++ {name:'type_',type:'uint8'},{name:'vault',type:'address'},{name:'delegate',type:'address'},{name:'contract_',type:'address'},{name:'tokenId',type:'uint256'}]}]}];
++const NONE='0x'+'0'.repeat(40),FULL='0x'+'0'.repeat(64),SOME_RIGHTS='0x'+'0'.repeat(63)+'1',OTHER='0x'+'c'.repeat(40),VAULT='0x'+'d'.repeat(40),VAULT2='0x'+'e'.repeat(40);
++/** A v2 and a v1 delegation to `to`, the whole wallet unless a patch says otherwise. */
++const v2=(to,from,patch={})=>({type_:1,to,from,rights:FULL,contract_:NONE,tokenId:0n,amount:0n,...patch});
++const v1=(delegate,vault,patch={})=>({type_:1,vault,delegate,contract_:NONE,tokenId:0n,...patch});
++// reads: balance calls to the ship contract; lookups: registry calls (Multicall3); asked: every balance call's accounts and ids.
++// mode fails the balance calls, registry fails the registry calls; v2 and v1 hold each wallet's incoming delegations;
++// recorded, when set, is returned as the registries' answer as it stands.
++function chain(balances){const c={reads:0,lookups:0,asked:[],mode:'ok',registry:'ok',recorded:null,balances,v2:{},v1:{},key:'k'};c.fetch=async(url,init)=>{const {method,params}=JSON.parse(init.body);
++ assert.equal(method,'eth_call');assert.equal(params[1],'latest');
++ const failed=mode=>mode==='http'?new Response('no',{status:500}):mode==='error'?Response.json({jsonrpc:'2.0',id:1,error:{code:3}}):mode==='empty'?Response.json({jsonrpc:'2.0',id:1,result:'0x'}):null;
++ if(params[0].to===MULTICALL3){c.lookups++;const down=failed(c.registry);if(down)return down;
++  const [calls]=decodeFunctionData({abi:multicall3Abi,data:params[0].data}).args;
++  assert.deepEqual(calls.map(x=>[x.target.toLowerCase(),x.allowFailure]),[[DELEGATE_V2,false],[DELEGATE_V1,false]],'both registries, and neither may fail quietly');
++  const to=decodeFunctionData({abi:INCOMING,data:calls[0].callData}).args[0].toLowerCase();assert.equal(decodeFunctionData({abi:BY_DELEGATE,data:calls[1].callData}).args[0].toLowerCase(),to);
++  if(c.recorded)return Response.json({jsonrpc:'2.0',id:1,result:c.recorded});
++  const a=encodeFunctionResult({abi:INCOMING,functionName:'getIncomingDelegations',result:c.v2[to]??[]}),b=encodeFunctionResult({abi:BY_DELEGATE,functionName:'getDelegationsByDelegate',result:c.v1[to]??[]});
++  const out=c.registry==='one'?[{success:true,returnData:a}]:c.registry==='refused'?[{success:true,returnData:a},{success:false,returnData:'0x'}]:c.registry==='garbled'?[{success:true,returnData:'0x1234'},{success:true,returnData:b}]:[{success:true,returnData:a},{success:true,returnData:b}];
++  const result=encodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',result:out});
++  return Response.json({jsonrpc:'2.0',id:1,result:c.registry==='long'?result+'0'.repeat(DELEGATIONS_ANSWER_MAX):result});}
++ c.reads++;assert.equal(params[0].to,CLONE_POD_CONTRACT);
++ const down=failed(c.mode);if(down)return down;
++ const {args}=decodeFunctionData({abi:BALANCES,data:params[0].data});c.asked.push(args.map(x=>x.map(v=>typeof v==='string'?v.toLowerCase():v)));
++ assert.equal(args[0].length,args[1].length);assert.ok(args[1].every(id=>id===1n||id===2n));
++ const out=args[0].map((a,i)=>BigInt(c.balances[a.toLowerCase()]?.[Number(args[1][i])-1]??0));
+  return Response.json({jsonrpc:'2.0',id:1,result:encodeFunctionResult({abi:BALANCES,functionName:'balanceOfBatch',result:c.mode==='short'?out.slice(0,1):out})});};return c;}
+ async function setup(t,{release=true,balances={}}={}){const f=await fixture();t.after(f.close);
+  await f.admin({action:'product',product:'pack',kind:'topup',title:'Fixture funding',gold:'20000',embeo:'7',enabled:true,version:2});await f.topup();
+@@ -48,6 +72,7 @@ test('nothing is on sale before the release action; the migration touches no con
+ test('an NFT opens only its own ship',async t=>{
+  for(const [held,open] of [[[0,0],[]],[[1,0],['exo']],[[0,1],['lux']],[[3,2],['exo','lux']]]){
+   const f=await setup(t,{balances:{[W]:held}}),r=await f.call(PODS_PATH);
++  assert.deepEqual(f.chain.asked[0],[[W,W],[1n,2n]],'the first balance call asks the wallet itself, for both ships');
+   assert.deepEqual([r.status,r.body.signedIn,r.body.checked,r.body.nft],[200,true,true,{exo:open.includes('exo'),lux:open.includes('lux')}]);assert.deepEqual(r.body.price,{exo:'600',lux:'6000'});
+   for(const p of CLONE_PODS){const c=await f.call(CABIN_PATH+p.id);assert.equal(c.status,open.includes(p.id)?200:403,held+p.id);if(c.status===200){assert.equal(c.text,'glTF:'+p.object);assert.equal(c.headers.get('content-type'),'model/gltf-binary');}else assert.equal(c.body.error,'POD_LOCKED');assert.equal(c.headers.get('cache-control'),'private, no-store');}
+   assert.deepEqual(f.served,open.map(id=>clonePodById(id).object),'a refused cabin never touches the store');
+@@ -102,21 +127,25 @@ test('the private cabins are nowhere in the public files',()=>{assert.ok(!readdi
+ const turn=()=>new Promise(done=>setImmediate(done));
+ /** Counts what each limiter key is asked for; `refuse` names the keys that are over their limit. */
+ function budget(f,refuse=()=>false){const spent=new Map();f.state.allow=async(scope,key)=>{if(refuse(key))return false;spent.set(key,(spent.get(key)??0)+1);return true;};return key=>spent.get(key)??0;}
+-test('finding 2: requests for one wallet that arrive together share one chain read and one unit of the budget',async t=>{const f=await setup(t,{balances:{[W]:[0,0],[B]:[0,1]}});
++test('finding 2: requests for one wallet that arrive together share one chain read, one lookup of its vaults, and one unit of the budget for each',async t=>{const f=await setup(t,{balances:{[W]:[0,0],[B]:[0,1]}});
+  const spent=budget(f),plain=f.chain.fetch;let open;const gate=new Promise(done=>{open=done;});f.chain.fetch=async(...a)=>{await gate;return plain(...a);};
+  // 180 requests of the audit's reproduction, while the first read has not answered yet.
+  const many=Array.from({length:180},(_,i)=>f.call(i%2?PODS_PATH:CABIN_PATH+'lux'));for(let i=0;i<20;i++)await turn();open();
+  const answers=await Promise.all(many);
+  assert.ok(answers.every((r,i)=>i%2?r.status===200&&r.body.checked===true&&r.body.nft.lux===false:r.status===403),'every request got the one answer');
+  assert.equal(f.chain.reads,1);assert.equal(spent('chain:clonex-pods'),1,'one unit of the shared budget');assert.equal(spent('chain:clonex-pods:'+W),1,'one unit of the wallet’s own share');
+- for(let i=0;i<5;i++)await f.call(PODS_PATH);assert.equal(f.chain.reads,1,'and the answer is reused for 30 s');
++ // W holds neither ship, so its read is followed by one lookup of the vaults that delegated to it (2026-12-23). The
++ // lookup has a budget of its own: one unit of each there too, for the 180 requests.
++ assert.deepEqual([f.chain.lookups,spent(LENT_BUDGET),spent(LENT_BUDGET+':'+W)],[1,1,1]);
++ for(let i=0;i<5;i++)await f.call(PODS_PATH);assert.equal(f.chain.reads,1,'and the answer is reused for 30 s');assert.deepEqual([f.chain.lookups,spent(LENT_BUDGET)],[1,1],'the lookup’s too');
+  // Another wallet is a read of its own, with its own share.
+  assert.equal((await f.call(CABIN_PATH+'lux',{cookie:TOKEN_B})).status,200);assert.equal(f.chain.reads,2);assert.equal(spent('chain:clonex-pods'),2);assert.equal(spent('chain:clonex-pods:'+B),1);
++ assert.deepEqual([f.chain.lookups,spent(LENT_BUDGET),spent(LENT_BUDGET+':'+B)],[1,1,0],'B holds the ship it asked for: its vaults are not looked up');
+  // A failed read is shared too, is "not checked" for everyone who waited, and is not kept.
+  f.state.now=NOW+HOLDING_TTL_MS;f.chain.mode='http';let fail;const wall=new Promise(done=>{fail=done;});f.chain.fetch=async(...a)=>{await wall;return plain(...a);};
+  const failing=Array.from({length:12},()=>f.call(CABIN_PATH+'lux',{cookie:TOKEN_B}));for(let i=0;i<20;i++)await turn();fail();
+  assert.ok((await Promise.all(failing)).every(r=>r.status===503&&r.body.error==='OWNERSHIP_UNAVAILABLE'));assert.equal(f.chain.reads,3);
+- f.chain.mode='ok';f.chain.fetch=plain;assert.equal((await f.call(CABIN_PATH+'lux',{cookie:TOKEN_B})).status,200);assert.equal(f.chain.reads,4);
++ f.chain.mode='ok';f.chain.fetch=plain;assert.equal((await f.call(CABIN_PATH+'lux',{cookie:TOKEN_B})).status,200);assert.equal(f.chain.reads,4);assert.equal(f.chain.lookups,1);
+ });
+ test('finding 2: a wallet past its own share is "not checked" and takes nothing from the budget the holders share',async t=>{const f=await setup(t,{balances:{[W]:[0,0],[B]:[0,1]}});
+  const spent=budget(f,key=>key==='chain:clonex-pods:'+W);
+@@ -157,9 +186,10 @@ test('Swarm 6980dc85 finding 1: requests that reach the chain check out of the o
+  const many=[400,0,250,100,300,50,0,400].map(ms=>ask(NOW+ms));for(let i=0;i<20;i++)await turn();open();
+  assert.ok((await Promise.all(many)).every(b=>b.signedIn===true&&b.checked===true&&b.nft.lux===true&&b.nft.exo===false),'every request got the one answer');
+  assert.equal(f.chain.reads,1,'one chain read');assert.equal(spent('chain:clonex-pods'),1,'one unit of the shared budget');assert.equal(spent('chain:clonex-pods:'+W),1,'one unit of the wallet’s own share');
++ assert.deepEqual([f.chain.lookups,spent(LENT_BUDGET),spent(LENT_BUDGET+':'+W)],[1,1,1],'and one lookup of its vaults for the ship it does not hold, from the lookups’ own budget');
+  // The kept answer is found the same way: a request whose own start is older than the answer still uses it.
+  present.ms=NOW+500;assert.ok((await Promise.all([0,100,399,400,450].map(ms=>ask(NOW+ms)))).every(b=>b.checked===true&&b.nft.lux===true));
+- assert.equal(f.chain.reads,1,'and no second read');assert.equal(spent('chain:clonex-pods'),1);
++ assert.equal(f.chain.reads,1,'and no second read');assert.equal(spent('chain:clonex-pods'),1);assert.deepEqual([f.chain.lookups,spent(LENT_BUDGET)],[1,1]);
+  // It still ages, on the clock of the check: 30 s after that read began, the next request reads again.
+  present.ms=NOW+400+HOLDING_TTL_MS-1;await ask(present.ms);assert.equal(f.chain.reads,1);
+  present.ms=NOW+400+HOLDING_TTL_MS;assert.equal((await ask(present.ms)).nft.lux,true);assert.equal(f.chain.reads,2);
+@@ -171,7 +201,13 @@ test('Swarm 6980dc85 finding 1: requests that reach the chain check out of the o
+ test('finding 2: the read is handed to the request’s waitUntil and never rejects',async t=>{const f=await setup(t,{balances:{[W]:[1,0]}});
+  for(const mode of ['ok','http']){f.chain.mode=mode;const kept=[];
+   const r=await handleClonePods(new Request(ISSUER+PODS_PATH,{headers:{cookie:SESSION_COOKIE+'='+TOKEN}}),{db:f.db,chain:f.chain,cache:new Map(),now:()=>NOW,ready:true,waitUntil:p=>kept.push(p)});
+-  assert.equal((await r.json()).checked,mode==='ok');assert.equal(kept.length,1);const settled=await kept[0];assert.equal(settled instanceof Error,mode!=='ok');}
++  // W holds EXOPOD only. Its read answers, so LUXPOD is looked up: a second read, handed over the same way. A read
++  // that fails is the only one.
++  assert.equal((await r.json()).checked,mode==='ok');assert.equal(kept.length,mode==='ok'?2:1);for(const p of kept)assert.equal((await p) instanceof Error,mode!=='ok');}
++ // The lookup fails on its own: it settles with its error too, and never rejects.
++ f.chain.mode='ok';f.chain.registry='http';const kept=[];
++ const r=await handleClonePods(new Request(ISSUER+PODS_PATH,{headers:{cookie:SESSION_COOKIE+'='+TOKEN}}),{db:f.db,chain:f.chain,cache:new Map(),now:()=>NOW,ready:true,waitUntil:p=>kept.push(p)});
++ assert.deepEqual([(await r.json()).checked,kept.length],[false,2]);assert.deepEqual([(await kept[0]) instanceof Error,(await kept[1]) instanceof Error],[false,true]);
+  assert.match(readFileSync(new URL('../worker/app.ts',import.meta.url),'utf8'),/handleClonePods\(request,\{[^}]*cache:podHoldings,now,waitUntil,/);
+ });
+ const row=(f,product,version,patch={})=>f.db.raw.prepare('INSERT INTO world_gold_products(id,product,version,kind,title,gold,embeo,enabled,created_ms) VALUES(?,?,?,?,?,?,?,?,?)').run(product+':'+version,product,version,patch.kind??'service','x',patch.gold,patch.embeo??null,patch.enabled??1,NOW);
+@@ -213,3 +249,212 @@ test('finding 4: the unlock is sold only while the private cabin bucket is bound
+  assert.equal((await (await get(PODS_PATH,{...on,CLONEX_CABINS:bucket})).json()).onSale,true);
+  assert.equal((await (await get(PODS_PATH,{CLONEX_PODS:'enabled',CLONEX_CABINS:bucket})).json()).onSale,false);
+ });
++
++// ---- Swarm audit e9fa8dda (2026-12-23) ----
++test('Swarm e9fa8dda finding 5: a read that was replaced, or is past its deadline, spends and reads nothing more and keeps nothing',async t=>{const f=await setup(t,{balances:{[W]:[0,1]}});
++ assert.ok(READING_DEADLINE_MS>CHAIN_TIMEOUT_MS&&READING_DEADLINE_MS<READING_MAX_AGE_MS,'a read has settled before the age at which it is presumed lost');
++ const OWN='chain:clonex-pods:'+W,SHARED='chain:clonex-pods';
++ // 1. The audit's reproduction: request A's own limiter call stalls, and the clock passes READING_MAX_AGE_MS.
++ const spent=new Map(),count=key=>spent.get(key)??0;let release,stalled=0;
++ f.state.allow=(scope,key)=>{spent.set(key,count(key)+1);if(key===OWN&&count(key)===1){stalled++;return new Promise(done=>{release=done;});}return Promise.resolve(true);};
++ const a=f.call(PODS_PATH);while(!stalled)await turn();
++ assert.deepEqual([f.chain.reads,count(OWN),count(SHARED)],[0,1,0]);
++ f.state.now=NOW+READING_MAX_AGE_MS;const b=await f.call(PODS_PATH);
++ assert.deepEqual([b.body.checked,b.body.nft],[true,{exo:false,lux:true}]);
++ // (The newer read is followed by the lookup for EXOPOD, which W does not hold. It has a budget of its own: nothing
++ // more is spent here.)
++ assert.deepEqual([f.chain.reads,f.chain.lookups,count(OWN),count(SHARED)],[1,1,2,1]);assert.equal(f.cache.get(W).at,NOW+READING_MAX_AGE_MS);
++ // A's limiter answers at last. A was replaced: it takes nothing from the shared budget, does not read the chain, is
++ // answered "not checked", and leaves the kept answer and its stamp alone.
++ release(true);const late=await a;assert.deepEqual([late.status,late.body.checked,late.body.nft],[200,false,{exo:false,lux:false}]);
++ assert.deepEqual([f.chain.reads,f.chain.lookups,count(OWN),count(SHARED)],[1,1,2,1]);assert.equal(f.cache.get(W).at,NOW+READING_MAX_AGE_MS,'the newer stamp stays');
++ // So the kept answer lives its 30 s from the newer read: no third read inside them.
++ f.state.now=NOW+HOLDING_TTL_MS;assert.equal((await f.call(PODS_PATH)).body.nft.lux,true);assert.equal(f.chain.reads,1);
++ f.state.now=NOW+READING_MAX_AGE_MS+HOLDING_TTL_MS-1;await f.call(PODS_PATH);assert.equal(f.chain.reads,1);
++ f.state.now=NOW+READING_MAX_AGE_MS+HOLDING_TTL_MS;await f.call(PODS_PATH);assert.equal(f.chain.reads,2);
++ // The same when the stalled call is the second one, for the shared budget: that unit was already asked for, but the
++ // replaced read goes no further, so the chain is read once, by the newer read.
++ const k=await setup(t,{balances:{[W]:[1,0]}}),used=new Map(),n=key=>used.get(key)??0;let letGo,held=0;
++ k.state.allow=(scope,key)=>{used.set(key,n(key)+1);if(key===SHARED&&n(key)===1){held++;return new Promise(done=>{letGo=done;});}return Promise.resolve(true);};
++ const stuck=k.call(PODS_PATH);while(!held)await turn();assert.deepEqual([k.chain.reads,n(OWN),n(SHARED)],[0,1,1]);
++ k.state.now=NOW+READING_MAX_AGE_MS;assert.deepEqual((await k.call(PODS_PATH)).body.nft,{exo:true,lux:false});assert.deepEqual([k.chain.reads,k.chain.lookups,n(OWN),n(SHARED)],[1,1,2,2]);
++ letGo(true);assert.equal((await stuck).body.checked,false);assert.deepEqual([k.chain.reads,k.chain.lookups,n(OWN),n(SHARED)],[1,1,2,2],'no chain read by the replaced read');
++ assert.equal(k.cache.get(W).at,NOW+READING_MAX_AGE_MS);
++
++ // 2. Replaced while its chain call is still out: it answers its own request, and its late answer is not written
++ //    over the newer one.
++ const g=await setup(t,{balances:{[W]:[1,0]}}),plain=g.chain.fetch;let open,out=0;
++ g.chain.fetch=(...x)=>out++?plain(...x):new Promise(done=>{open=()=>done(plain(...x));});
++ const first=g.call(PODS_PATH);while(!out)await turn();
++ g.state.now=NOW+READING_MAX_AGE_MS;g.chain.balances={[W]:[1,1]};
++ assert.deepEqual((await g.call(PODS_PATH)).body.nft,{exo:true,lux:true});assert.equal(g.cache.get(W).at,NOW+READING_MAX_AGE_MS);
++ g.chain.balances={[W]:[1,0]};open();assert.deepEqual((await first).body.nft,{exo:true,lux:false},'the replaced read still answers the request that started it');
++ assert.deepEqual([g.cache.get(W).at,g.cache.get(W).held],[NOW+READING_MAX_AGE_MS,{exo:true,lux:true}],'but the kept answer is the newer read\u2019s');
++
++ // 3. The deadline, on the test's timers: a limiter call that never answers.
++ const h=await setup(t,{balances:{[W]:[0,1]}});let asked=0,unstick;
++ h.state.allow=(scope,key)=>key===OWN&&!asked++?new Promise(done=>{unstick=done;}):Promise.resolve(true);
++ t.mock.timers.enable({apis:['setTimeout']});
++ try{
++  let answer=null;void h.call(CABIN_PATH+'lux').then(r=>{answer=r;});
++  for(let i=0;i<500&&!asked;i++)await turn();assert.equal(asked,1);
++  t.mock.timers.tick(READING_DEADLINE_MS-1);for(let i=0;i<20;i++)await turn();assert.equal(answer,null,'inside the deadline the request still waits');
++  t.mock.timers.tick(1);for(let i=0;i<500&&!answer;i++)await turn();
++  assert.deepEqual([answer.status,answer.body.error,answer.headers.get('retry-after')],[503,'OWNERSHIP_UNAVAILABLE','30']);assert.equal(h.chain.reads,0);assert.deepEqual(h.served,[]);
++  // The read is over, not merely old: on the same clock the wallet's next request starts its own and is answered.
++  assert.equal((await h.call(CABIN_PATH+'lux')).status,200);assert.equal(h.chain.reads,1);
++  // The stalled call answers after all: the old read is past its deadline and does not go on to the chain.
++  unstick(true);for(let i=0;i<50;i++)await turn();assert.equal(h.chain.reads,1);
++ }finally{t.mock.timers.reset();}
++});
++
++// ---- Delegated wallets (owner 2026-12-23: 「delegate 錢包的支援也幫我加上去」) ----
++test('delegated wallets: a vault that delegated to the signed-in wallet opens the ships that vault holds',async t=>{
++ // [what the registries list for W, the vaults' balances, the ships lent, the balance call that is made]
++ const POD=CLONE_POD_CONTRACT,cases=[
++  ['v2 whole wallet',{v2:[v2(W,VAULT)]},{[VAULT]:[0,1]},['lux'],[[VAULT,VAULT],[1n,2n]]],
++  ['v2 the ship contract',{v2:[v2(W,VAULT,{type_:2,contract_:POD})]},{[VAULT]:[2,1]},['exo','lux'],[[VAULT,VAULT],[1n,2n]]],
++  ['v2 another contract',{v2:[v2(W,VAULT,{type_:2,contract_:OTHER})]},{[VAULT]:[1,1]},[],null],
++  ['v2 one token, #1',{v2:[v2(W,VAULT,{type_:5,contract_:POD,tokenId:1n,amount:1n})]},{[VAULT]:[1,1]},['exo'],[[VAULT],[1n]]],
++  ['v2 one token, #2',{v2:[v2(W,VAULT,{type_:5,contract_:POD,tokenId:2n,amount:3n})]},{[VAULT]:[1,1]},['lux'],[[VAULT],[2n]]],
++  ['v2 one token, none of it',{v2:[v2(W,VAULT,{type_:5,contract_:POD,tokenId:2n,amount:0n})]},{[VAULT]:[1,1]},[],null],
++  ['v2 one token of another contract',{v2:[v2(W,VAULT,{type_:5,contract_:OTHER,tokenId:2n,amount:1n})]},{[VAULT]:[1,1]},[],null],
++  ['v2 a token id that is no ship',{v2:[v2(W,VAULT,{type_:5,contract_:POD,tokenId:3n,amount:1n})]},{[VAULT]:[1,1]},[],null],
++  ['v2 ERC-721 and ERC-20 kinds',{v2:[v2(W,VAULT,{type_:3,contract_:POD,tokenId:1n}),v2(W,VAULT,{type_:4,contract_:POD,amount:5n})]},{[VAULT]:[1,1]},[],null],
++  ['v2 no kind',{v2:[v2(W,VAULT,{type_:0})]},{[VAULT]:[1,1]},[],null],
++  ['v2 limited to named rights',{v2:[v2(W,VAULT,{rights:SOME_RIGHTS}),v2(W,VAULT,{type_:2,contract_:POD,rights:SOME_RIGHTS})]},{[VAULT]:[1,1]},[],null],
++  ['v2 an entry for another wallet',{v2:[v2(B,VAULT)]},{[VAULT]:[1,1]},[],null],
++  ['v1 whole wallet',{v1:[v1(W,VAULT)]},{[VAULT]:[1,0]},['exo'],[[VAULT,VAULT],[1n,2n]]],
++  ['v1 the ship contract',{v1:[v1(W,VAULT,{type_:2,contract_:POD})]},{[VAULT]:[0,4]},['lux'],[[VAULT,VAULT],[1n,2n]]],
++  ['v1 another contract',{v1:[v1(W,VAULT,{type_:2,contract_:OTHER})]},{[VAULT]:[1,1]},[],null],
++  ['v1 one token, #2',{v1:[v1(W,VAULT,{type_:3,contract_:POD,tokenId:2n})]},{[VAULT]:[1,1]},['lux'],[[VAULT],[2n]]],
++  ['v1 one token of another contract',{v1:[v1(W,VAULT,{type_:3,contract_:OTHER,tokenId:2n})]},{[VAULT]:[1,1]},[],null],
++  ['v1 no kind, and a kind v1 does not have',{v1:[v1(W,VAULT,{type_:0}),v1(W,VAULT,{type_:5,contract_:POD,tokenId:1n})]},{[VAULT]:[1,1]},[],null],
++  ['v1 an entry for another wallet',{v1:[v1(B,VAULT)]},{[VAULT]:[1,1]},[],null],
++  ['a vault that holds nothing',{v2:[v2(W,VAULT)],v1:[v1(W,VAULT2)]},{},[],[[VAULT,VAULT,VAULT2,VAULT2],[1n,2n,1n,2n]]],
++  ['two vaults, one ship each',{v1:[v1(W,VAULT)],v2:[v2(W,VAULT2)]},{[VAULT]:[1,0],[VAULT2]:[0,1]},['exo','lux'],[[VAULT2,VAULT2,VAULT,VAULT],[1n,2n,1n,2n]]],
++  ['one vault in both registries is asked once',{v2:[v2(W,VAULT),v2(W,VAULT,{type_:2,contract_:POD})],v1:[v1(W,VAULT),v1(W,VAULT,{type_:3,contract_:POD,tokenId:1n})]},{[VAULT]:[0,1]},['lux'],[[VAULT,VAULT],[1n,2n]]],
++  ['the wallet named as its own vault',{v2:[v2(W,W)],v1:[v1(W,W)]},{[W]:[1,1]},[],null],
++  ['nothing delegated',{},{[VAULT]:[1,1]},[],null]];
++ for(const [name,lists,balances,open,asked] of cases){
++  const f=await setup(t,{balances});f.chain.v2[W]=lists.v2??[];f.chain.v1[W]=lists.v1??[];
++  const lent={exo:open.includes('exo'),lux:open.includes('lux')};
++  assert.deepEqual(await podsDelegated(f.chain,W),lent,name);assert.deepEqual(f.chain.asked,asked?[asked]:[],name+': the vaults asked');
++  if(balances[W])continue;   // the routes below are for a wallet that holds neither ship itself
++  f.chain.asked.length=0;const r=await f.call(PODS_PATH);assert.deepEqual([r.status,r.body.signedIn,r.body.checked,r.body.nft,r.body.gold],[200,true,true,lent,{exo:false,lux:false}],name);
++  for(const p of CLONE_PODS){const c=await f.call(CABIN_PATH+p.id);assert.equal(c.status,open.includes(p.id)?200:403,name+' '+p.id);if(c.status!==200)assert.equal(c.body.error,'POD_LOCKED');}
++  assert.deepEqual(f.served,open.map(id=>clonePodById(id).object),name+': a refused cabin never touches the store');
++  // Another signed-in wallet gets nothing from W's vaults.
++  for(const p of CLONE_PODS)assert.equal((await f.call(CABIN_PATH+p.id,{cookie:TOKEN_B})).status,403,name+' other wallet');
++ }
++});
++test('delegated wallets: the two registries are asked in one call, at the addresses of delegate.xyz on mainnet',async t=>{const f=await setup(t);
++ assert.deepEqual([DELEGATE_V2,DELEGATE_V1,MULTICALL3.toLowerCase()],['0x00000000000000447e69651d841bd8d104bed493','0x00000000000076a84fef008cdabe6409d2fe638b','0xca11bde05977b3631167028862be2a173976ca11']);
++ assert.deepEqual(await podsDelegated(f.chain,W.toUpperCase().replace('0X','0x')),{exo:false,lux:false});assert.deepEqual([f.chain.lookups,f.chain.reads],[1,0],'no delegation: one call, and no balance is read');
++ f.chain.v2[W]=[v2(W,VAULT)];f.chain.balances[VAULT]=[1,1];assert.deepEqual(await podsDelegated(f.chain,W),{exo:true,lux:true});assert.deepEqual([f.chain.lookups,f.chain.reads],[2,1],'with a delegation: one more call for the balances');
++});
++test('delegated wallets: a ship the wallet holds itself never waits for the registries',async t=>{const f=await setup(t,{balances:{[W]:[1,0],[B]:[1,1],[VAULT]:[0,1]}});f.chain.v2[W]=[v2(W,VAULT)];
++ for(const registry of ['http','error','empty','one','refused','garbled','long']){f.chain.registry=registry;f.cache.clear();
++  await assert.rejects(()=>podsDelegated(f.chain,W),/OWNERSHIP_UNAVAILABLE/,registry);
++  // The ship it holds opens, and the registries are not asked for it.
++  f.chain.lookups=0;assert.equal((await f.call(CABIN_PATH+'exo')).status,200,registry);assert.equal(f.chain.lookups,0,registry);
++  // The other one is "not checked": never refused as not held, never opened, and the page is told so (it then offers no sale).
++  const c=await f.call(CABIN_PATH+'lux');assert.deepEqual([c.status,c.body.error,c.headers.get('retry-after')],[503,'OWNERSHIP_UNAVAILABLE','30'],registry);
++  const r=await f.call(PODS_PATH);assert.deepEqual([r.status,r.body.checked,r.body.nft],[200,false,{exo:true,lux:false}],registry);
++  // A wallet that holds both is not looked up at all.
++  f.chain.lookups=0;const b=await f.call(PODS_PATH,{cookie:TOKEN_B});assert.deepEqual([b.body.checked,b.body.nft,f.chain.lookups],[true,{exo:true,lux:true},0],registry);}
++ assert.deepEqual(f.served,Array(7).fill(EXO.object),'only the ship W holds itself was ever served');
++ // A failed lookup is not kept: once the registries answer, the next request reads them and the vault's ship opens.
++ f.chain.registry='ok';const r=await f.call(PODS_PATH);assert.deepEqual([r.body.checked,r.body.nft],[true,{exo:true,lux:true}]);assert.equal((await f.call(CABIN_PATH+'lux')).status,200);
++ // An answer longer than the bound is refused before anything is decoded or any vault asked.
++ const g=await setup(t,{balances:{[VAULT]:[1,1]}});g.chain.v2[W]=[v2(W,VAULT)];g.chain.registry='long';
++ await assert.rejects(()=>podsDelegated(g.chain,W),/OWNERSHIP_UNAVAILABLE/);assert.deepEqual([g.chain.lookups,g.chain.reads],[1,0]);
++ // The vaults' balances failing is "not checked" as well.
++ g.chain.registry='ok';for(const mode of ['http','error','empty','short']){g.chain.mode=mode;await assert.rejects(()=>podsDelegated(g.chain,W),/OWNERSHIP_UNAVAILABLE/,mode);}
++});
++test('delegated wallets: a wallet that bought or holds every ship it lacks is not looked up; GOLD and vaults add up',async t=>{const f=await setup(t,{balances:{[W]:[0,1],[VAULT]:[1,0]}});
++ await f.buy(EXO);assert.deepEqual((await f.call(PODS_PATH)).body,{signedIn:true,checked:true,nft:{exo:false,lux:true},gold:{exo:true,lux:false},price:{exo:'600',lux:'6000'},onSale:true});
++ assert.equal(f.chain.lookups,0,'EXOPOD is bought and LUXPOD is held: nothing is left to look up');
++ for(const p of CLONE_PODS)assert.equal((await f.call(CABIN_PATH+p.id)).status,200);assert.equal(f.chain.lookups,0);
++ // B bought nothing and holds nothing: its vault lends EXOPOD, and LUXPOD stays locked and on sale.
++ f.chain.v1[B]=[v1(B,VAULT)];const b=await f.call(PODS_PATH,{cookie:TOKEN_B});
++ assert.deepEqual([b.body.checked,b.body.nft,b.body.gold,b.body.onSale],[true,{exo:true,lux:false},{exo:false,lux:false},true]);
++ assert.equal((await f.call(CABIN_PATH+'exo',{cookie:TOKEN_B})).status,200);assert.equal((await f.call(CABIN_PATH+'lux',{cookie:TOKEN_B})).body.error,'POD_LOCKED');
++ assert.deepEqual(f.debits(),{n:1,gold:600},'a lent ship costs nothing and writes nothing');
++});
++test('delegated wallets: a revoked delegation, or a ship the vault sold, closes the ship once the 30 s answer has aged',async t=>{const f=await setup(t,{balances:{[VAULT]:[0,1]}});f.chain.v2[W]=[v2(W,VAULT)];
++ assert.equal((await f.call(CABIN_PATH+'lux')).status,200);assert.deepEqual([f.chain.reads,f.chain.lookups],[2,1],'W’s own balance, the registries, the vault’s balance');
++ f.chain.v2[W]=[];f.state.now=NOW+HOLDING_TTL_MS-1;assert.equal((await f.call(CABIN_PATH+'lux')).status,200);assert.deepEqual([f.chain.reads,f.chain.lookups],[2,1],'both answers are reused inside their 30 s');
++ f.state.now=NOW+HOLDING_TTL_MS;assert.equal((await f.call(CABIN_PATH+'lux')).body.error,'POD_LOCKED');assert.deepEqual([f.chain.reads,f.chain.lookups],[3,2]);
++ // The delegation is back, and then the vault sells the ship.
++ f.chain.v2[W]=[v2(W,VAULT)];f.state.now=NOW+2*HOLDING_TTL_MS;assert.equal((await f.call(CABIN_PATH+'lux')).status,200);
++ f.chain.balances[VAULT]=[0,0];f.state.now=NOW+3*HOLDING_TTL_MS;assert.equal((await f.call(CABIN_PATH+'lux')).body.error,'POD_LOCKED');
++ assert.deepEqual(f.served,[LUX.object,LUX.object,LUX.object]);
++});
++test('delegated wallets: the lookup lives by the rules of the first read, on a budget of its own',async t=>{const f=await setup(t,{balances:{[VAULT]:[0,1]}});f.chain.v2[W]=[v2(W,VAULT)];
++ const OWN='chain:clonex-pods:'+W,SHARED='chain:clonex-pods',LENT=LENT_BUDGET,LENT_OWN=LENT_BUDGET+':'+W;assert.equal(LENT,'chain:clonex-lent');
++ const spent=new Map(),scopes=new Map(),count=key=>spent.get(key)??0,counts=()=>[f.chain.reads,f.chain.lookups,count(OWN),count(SHARED),count(LENT_OWN),count(LENT)];let refuse=key=>key===LENT_OWN;
++ f.state.allow=async(scope,key)=>{scopes.set(key,scope);if(refuse(key))return false;spent.set(key,count(key)+1);return true;};
++ // The wallet's share of lookups is asked first: refused there, the lookup takes nothing from the shared budget, reads
++ // nothing, and the ship is "not checked".
++ const refused=await f.call(PODS_PATH);assert.deepEqual([refused.body.checked,refused.body.nft],[false,{exo:false,lux:false}]);assert.equal((await f.call(CABIN_PATH+'lux')).status,503);
++ assert.deepEqual(counts(),[1,0,1,1,0,0]);assert.deepEqual(f.served,[]);
++ // The shared budget of lookups refusing is the same.
++ refuse=key=>key===LENT;assert.equal((await f.call(PODS_PATH)).body.checked,false);assert.deepEqual(counts(),[1,0,1,1,1,0]);
++ assert.deepEqual([scopes.get(OWN),scopes.get(SHARED),scopes.get(LENT_OWN),scopes.get(LENT)],['home','code','home','code'],'the same two limiters as the first read, under other keys');
++ // With room in both, requests that arrive together share the one lookup.
++ refuse=()=>false;const plain=f.chain.fetch;let open;const gate=new Promise(done=>{open=done;});f.chain.fetch=async(...a)=>{await gate;return plain(...a);};
++ const many=Array.from({length:60},(_,i)=>f.call(i%2?PODS_PATH:CABIN_PATH+'lux'));for(let i=0;i<20;i++)await turn();open();
++ assert.ok((await Promise.all(many)).every((r,i)=>i%2?r.body.checked===true&&r.body.nft.lux===true&&r.body.nft.exo===false:r.status===200),'every request got the one answer');
++ assert.deepEqual(counts(),[2,1,1,1,2,1],'one lookup and one balance call for the 60 requests');
++ // Replaced or past its deadline between its two calls, a lookup does not go on to read the vaults.
++ const g=await setup(t,{balances:{[VAULT]:[1,1]}});g.chain.v1[W]=[v1(W,VAULT)];
++ await assert.rejects(()=>podsDelegated(g.chain,W,()=>true),/OWNERSHIP_UNAVAILABLE/);assert.deepEqual([g.chain.lookups,g.chain.reads],[1,0]);
++ assert.deepEqual(await podsDelegated(g.chain,W,()=>false),{exo:true,lux:true});
++ // The same through the routes: the registry call of the first lookup stays out, the clock passes READING_MAX_AGE_MS,
++ // and a second request starts its own lookup. When the first one's registry call answers at last, it asks no vault.
++ const h=await setup(t,{balances:{[VAULT]:[0,1]}}),through=h.chain.fetch;h.chain.v2[W]=[v2(W,VAULT)];let answer,out=0;
++ h.chain.fetch=(url,init)=>JSON.parse(init.body).params[0].to===MULTICALL3&&!out++?new Promise(done=>{answer=()=>done(through(url,init));}):through(url,init);
++ const first=h.call(CABIN_PATH+'lux');while(!out)await turn();assert.deepEqual([h.chain.reads,h.chain.lookups],[1,0],'W’s own balance is read; the registries have not answered');
++ h.state.now=NOW+READING_MAX_AGE_MS;assert.equal((await h.call(CABIN_PATH+'lux')).status,200);assert.deepEqual([h.chain.reads,h.chain.lookups],[2,1]);
++ answer();assert.deepEqual([(await first).status,h.chain.reads,h.chain.lookups],[503,2,2],'the replaced lookup got its registry answer and stopped there');
++ assert.deepEqual(h.chain.asked,[[[W,W],[1n,2n]],[[VAULT,VAULT],[1n,2n]]]);assert.deepEqual(h.served,[LUX.object]);
++});
++test('delegated wallets: failing lookups never use up the budget of the ship the wallet holds itself',async t=>{const f=await setup(t,{balances:{[W]:[1,0],[B]:[0,1]}});f.chain.registry='http';
++ // The limiters as bound in the Worker: 20 a minute for a 'home' key, 180 for a 'code' key (the per-client key is left
++ // open here, so that the wallet's own keys are what is measured). The minute never ends in this test.
++ const used=new Map(),n=key=>used.get(key)??0;f.state.allow=async(scope,key)=>{if(key.startsWith('clonex-pods:'))return true;if(n(key)>=(scope==='home'?20:180))return false;used.set(key,n(key)+1);return true;};
++ const OWN='chain:clonex-pods:'+W,SHARED='chain:clonex-pods',LENT_OWN=LENT_BUDGET+':'+W;
++ for(let i=0;i<40;i++){const r=await f.call(PODS_PATH);assert.deepEqual([r.status,r.body.checked,r.body.nft],[200,false,{exo:true,lux:false}],'the ship it holds shows, the other is "not checked"');}
++ assert.deepEqual([n(OWN),n(SHARED),n(LENT_OWN),n(LENT_BUDGET),f.chain.reads,f.chain.lookups],[1,1,20,20,1,20],'the lookups stop at their own share; the first read spent one unit');
++ // Half a minute on, the kept answer has aged: the wallet's own ship is read again and opens, in the same minute.
++ f.state.now=NOW+HOLDING_TTL_MS;assert.equal((await f.call(CABIN_PATH+'exo')).status,200);assert.deepEqual([n(OWN),n(SHARED),f.chain.reads],[2,2,2]);
++ // And another holder is served from the shared budget the lookups did not touch.
++ assert.equal((await f.call(CABIN_PATH+'lux',{cookie:TOKEN_B})).status,200);assert.deepEqual([n(SHARED),n(LENT_BUDGET)],[3,20]);
++});
++test('delegated wallets: a lookup whose two calls do not fit the deadline is "not checked", and the wallet’s own ship still opens',async t=>{const f=await setup(t,{balances:{[W]:[1,0],[VAULT]:[0,1]}});f.chain.v2[W]=[v2(W,VAULT)];
++ // The registries answer; the vault's balance call never does.
++ const plain=f.chain.fetch;let out=0;f.chain.fetch=(url,init)=>{const {to,data}=JSON.parse(init.body).params[0];return to===CLONE_POD_CONTRACT&&decodeFunctionData({abi:BALANCES,data}).args[0][0].toLowerCase()===VAULT?(out++,new Promise(()=>{})):plain(url,init);};
++ assert.equal((await f.call(CABIN_PATH+'exo')).status,200,'the ship W holds itself is served without the lookup');assert.equal(f.chain.lookups,0);
++ t.mock.timers.enable({apis:['setTimeout']});
++ try{
++  let answer=null;void f.call(CABIN_PATH+'lux').then(r=>{answer=r;});for(let i=0;i<500&&!out;i++)await turn();assert.equal(out,1);
++  t.mock.timers.tick(READING_DEADLINE_MS-1);for(let i=0;i<20;i++)await turn();assert.equal(answer,null,'inside the deadline the request still waits');
++  t.mock.timers.tick(1);for(let i=0;i<500&&!answer;i++)await turn();
++  assert.deepEqual([answer.status,answer.body.error,answer.headers.get('retry-after')],[503,'OWNERSHIP_UNAVAILABLE','30']);
++  assert.equal((await f.call(CABIN_PATH+'exo')).status,200);assert.deepEqual(f.served,[EXO.object,EXO.object]);
++ }finally{t.mock.timers.reset();}
++});
++test('delegated wallets: the registries’ real answers are read as the registries wrote them (recorded on mainnet 2026-12-23)',async t=>{
++ // Two answers of Multicall3.aggregate3 to this code's own request, as a public node returned them: a wallet with one
++ // v2 delegation and a wallet with one v1 delegation, each of its vault's whole wallet. Public chain data. The vault is
++ // the registry's `from` (v2) and `vault` (v1): reading the fields in another order would ask another address.
++ const recorded=[
++  ['v2','0xfc23a5aa6368a36c1dae264e9123ff42246d233b','0x54e93609eb454a1f152edefdf022480794ce2130','0x00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000001c0000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001000000000000000000000000fc23a5aa6368a36c1dae264e9123ff42246d233b00000000000000000000000054e93609eb454a1f152edefdf022480794ce2130000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000'],
++  ['v1','0x044da2304817e3b4514e481128ec8bab23044c5b','0x1926d05dbe22ab382bbecb59bd5f5fb7cec73832','0x00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000e0000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000010000000000000000000000001926d05dbe22ab382bbecb59bd5f5fb7cec73832000000000000000000000000044da2304817e3b4514e481128ec8bab23044c5b00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000']];
++ for(const [registry,wallet,vault,answer] of recorded){const f=await setup(t,{balances:{[vault]:[0,1]}});f.chain.recorded=answer;
++  assert.deepEqual(await podsDelegated(f.chain,wallet),{exo:false,lux:true},registry);assert.deepEqual(f.chain.asked,[[[vault,vault],[1n,2n]]],registry+': the vault asked is the one that delegated');
++  // The delegation is to that wallet: for any other wallet the same entries are not its own, and lend nothing.
++  f.chain.asked.length=0;assert.deepEqual(await podsDelegated(f.chain,W),{exo:false,lux:false},registry);assert.deepEqual(f.chain.asked,[]);
++ }
++});
+diff --git a/tests/house-looks-store.test.mjs b/tests/house-looks-store.test.mjs
+index d843a8a..d14cbe4 100644
+--- a/tests/house-looks-store.test.mjs
++++ b/tests/house-looks-store.test.mjs
+@@ -198,6 +198,36 @@ test('finding 1: a look is sold only where the page of the same build can show i
+  assert.notEqual((await mine({})).status,200,'routes closed without WORLD_HOUSE_LOOKS');
+  assert.deepEqual(await mine({WORLD_HOUSE_LOOKS:'enabled'}),{status:200,onSale:false});
+  assert.deepEqual(await mine(both),{status:200,onSale:RELEASED_PLAY.includes('houselook')});
+- // Today's release list has no 'houselook': with every server setting on, nothing is for sale.
++ // While the release list had no 'houselook' (2026-12-21 to 12-23), nothing was for sale even with every server setting on.
+  if(!RELEASED_PLAY.includes('houselook'))assert.equal((await mine(both)).onSale,false);
+ });
++
++test('Swarm e9fa8dda finding 4: a row that holds one of the ids the release writes is found like a row of the product family',async()=>{
++ const {openD1,migrationFiles}=await import('./d1-sqlite.mjs');
++ const text=f=>readFileSync(new URL('../migrations/'+f,import.meta.url),'utf8'),tables=db=>db.raw.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','trigger') ORDER BY name").all().map(r=>r.name);
++ const row=(db,id,product,{version=1,gold=5,enabled=0}={})=>db.raw.prepare('INSERT INTO world_gold_products(id,product,version,kind,title,gold,embeo,enabled,created_ms) VALUES(?,?,?,?,?,?,NULL,?,?)').run(id,product,version,'service','Row',gold,enabled,NOW);
++ const rows=(db,like)=>db.raw.prepare('SELECT count(*) n FROM world_gold_products WHERE product LIKE ?').get(like).n;
++ for(const {file,before,guard,taken,fixed,baseline,actions,catalogue,like,count,later} of [
++   {file:'0029_house_looks.sql',before:29,guard:'house_look_apply_guard',taken:['house-look-s3-v1-v1','house-look-s1-v1-v1','HOUSE-LOOK-anything'],fixed:/HOUSE_LOOK_PRODUCT_FIXED/,baseline:/HOUSE_LOOK_RELEASE_BASELINE_CHANGED/,
++    actions:'house_look_release_actions',catalogue:'house-looks-1',like:'house-look-%',count:5,later:['house-look-s1-v1:2','house-look-s1-v1',6000]},
++   {file:'0030_clonex_pods.sql',before:30,guard:'clonex_pod_apply_guard',taken:['clonex-luxpod-v1-v1','clonex-exopod-v1-v1','CLONEX-anything'],fixed:/CLONEX_POD_PRODUCT_FIXED/,baseline:/CLONEX_POD_RELEASE_BASELINE_CHANGED/,
++    actions:'clonex_pod_release_actions',catalogue:'clonex-pods-1',like:'clonex-%',count:2,later:['clonex-exopod-v1:2','clonex-exopod-v1',600]}]){
++  const earlier=migrationFiles().filter(f=>Number(f.slice(0,4))<before),release=(db,id)=>db.raw.prepare('INSERT INTO '+actions+'(id,actor,catalogue,created_ms) VALUES(?,?,?,?)').run(id,'authorized-deployment',catalogue,NOW);
++  // 1. Before the migration: the id alone, under a product name outside the family, stops the apply (the audit's case).
++  for(const id of taken){const db=openD1(earlier),was=tables(db);row(db,id,'early-pack-v1');
++   assert.throws(()=>db.raw.exec(text(file)),/CHECK constraint failed/,file+' over the id '+id);assert.deepEqual(tables(db).filter(n=>n!==guard),was,'nothing after the check was created');}
++  // 2. Between the migration and the release such an id cannot be taken either, and nor after the release.
++  const db=openD1(earlier);row(db,'unrelated:1','early-pack-v1');db.raw.exec(text(file));assert.ok(!tables(db).includes(guard));
++  for(const id of taken)assert.throws(()=>row(db,id,'early-pack-v2'),fixed,'before the release: '+id);
++  row(db,'another:1','early-pack-v3');assert.equal(rows(db,like),0,'a row of another family with an id of its own is still accepted');
++  release(db,'r0');assert.equal(rows(db,like),count,'the release publishes its rows');
++  for(const id of taken.slice(2))assert.throws(()=>row(db,id,'early-pack-v4'),fixed,'after the release: '+id);
++  // The administrator command's own ids (product:version) of a family product still pass, at the fixed price only.
++  row(db,later[0],later[1],{version:2,gold:later[2],enabled:1});assert.equal(rows(db,like),count+1);
++  assert.throws(()=>row(db,later[1]+':3',later[1],{version:3,gold:later[2]+1}),fixed);
++  // 3. The baseline rule names its cause: with the price rule out of the way, a row holding a release id is refused
++  //    as a changed baseline, not left to fail on the primary key.
++  const bare=openD1(earlier);bare.raw.exec(text(file));bare.raw.exec('DROP TRIGGER '+(before===29?'house_look_products_fixed':'clonex_pod_products_fixed'));row(bare,taken[0],'early-pack-v1');
++  assert.throws(()=>release(bare,'r0'),baseline);assert.equal(bare.raw.prepare('SELECT count(*) n FROM '+actions).get().n,0);
++ }
++});
+diff --git a/tests/house-looks.test.mjs b/tests/house-looks.test.mjs
+index 55db6f1..d37a640 100644
+--- a/tests/house-looks.test.mjs
++++ b/tests/house-looks.test.mjs
+@@ -18,7 +18,7 @@ test('every look ships a model and a thumbnail for every stage',()=>{
+   for(const l of HOUSE_LOOKS)for(const s of HOUSE_SIZES)for(const p of [houseLookModel(l.id,s),houseLookThumb(l.id,s)])assert.ok(existsSync(new URL('../public/'+p,import.meta.url)),p);
+ });
+ test('the looks stay behind a play switch',()=>assert.ok(PLAY_FLAGS.includes('houselook')));
+-test('the 2026-12-21 release keeps buying house looks off',async()=>{const {RELEASED_PLAY}=await import('../src/world/playFlags.ts');assert.ok(!RELEASED_PLAY.includes('houselook'));assert.ok(RELEASED_PLAY.includes('life'));});
++test('the 2026-12-23 release shows house looks (owner: 房子付費功能打開); 2026-12-21 had kept them off',async()=>{const {RELEASED_PLAY}=await import('../src/world/playFlags.ts');assert.ok(RELEASED_PLAY.includes('houselook'));assert.ok(RELEASED_PLAY.includes('life'));});
+ 
+ test('Swarm audit a4b6e34a finding 6: the town reads every page of the shown looks, and the cursor only moves forward',async()=>{
+  const {fetchShownLooks}=await import('../src/world/houseLooksClient.ts'),none=async()=>{};
+@@ -28,8 +28,9 @@ test('Swarm audit a4b6e34a finding 6: the town reads every page of the shown loo
+  assert.deepEqual(s.asked,['/api/world/house-looks','/api/world/house-looks?after='+w(2),'/api/world/house-looks?after='+w(3)]);
+  // One page with no next (also the answer of a server from before paging): one request.
+  s=serve(()=>({looks:{[w(1)]:'s1'}}));assert.deepEqual([...await fetchShownLooks(s.fetcher)],[[w(1),'s1']]);assert.equal(s.asked.length,1);
+- // A cursor that stands still or goes back, or is not a wallet, cannot be followed: the read stops there.
+- for(const next of [w(2),w(1),'x','0X'+'A'.repeat(40),5,{}]){s=serve(after=>after===null?{looks:{[w(1)]:'s1'},next:w(2)}:{looks:{[w(3)]:'s3'},next});
++ // A cursor that stands still or goes back, or is not a wallet, cannot be followed: the read stops there. So does a
++ // page reached through a cursor that has no next at all (undefined: the key is not sent; Swarm e9fa8dda finding 3).
++ for(const next of [w(2),w(1),'x','0X'+'A'.repeat(40),5,{},undefined]){s=serve(after=>after===null?{looks:{[w(1)]:'s1'},next:w(2)}:{looks:{[w(3)]:'s3'},next});
+   assert.equal(await fetchShownLooks(s.fetcher,none),null,String(next));assert.equal(s.asked.length,2);}
+  // Closed routes (404 on the first page) are an empty town list: nobody shows a look.
+  s=serve(()=>new Response('closed',{status:404}));assert.equal((await fetchShownLooks(s.fetcher,none)).size,0);assert.equal(s.asked.length,1);
+@@ -53,6 +54,43 @@ test('Swarm 6980dc85 finding 2: the shown looks are read whole or not at all, an
+  // An empty whole list is a list: the last owner went back to the original house.
+  assert.equal((await run([{looks:{}}])).got.size,0);assert.equal((await run([{looks:{},next:null}])).got.size,0);
+  // The town replaces its list only with a whole one.
++ // (Since Swarm e9fa8dda the town reads through shownLooksReader, which keeps this rule; its own test is below.)
++ const app=readFileSync(new URL('../src/world/WorldApp.tsx',import.meta.url),'utf8'),{shownLooksReader}=await import('../src/world/houseLooksClient.ts');
++ assert.match(app,/shownLooksReader\(setShownLooks\)/);assert.doesNotMatch(app,/fetchShownLooks\(/,'the town has no read of its own beside it');
++ const kept=[],reader=shownLooksReader(l=>kept.push(l),async()=>null);await reader();await reader(true);assert.deepEqual(kept,[],'a read that is not whole changes nothing');
++});
++
++// ---- Swarm audit e9fa8dda (2026-12-23) ----
++test('Swarm e9fa8dda finding 1: the read after the player\u2019s own change goes to the network on every page',async()=>{
++ const {fetchShownLooks,shownLooksReader,SHOWN_PAGE_RETRY_MS}=await import('../src/world/houseLooksClient.ts');
++ const w=n=>'0x'+String(n).padStart(40,'0');
++ const run=async fresh=>{const modes=[];let i=0;const pages=[{looks:{[w(1)]:'s1'},next:w(1)},new Response('no',{status:503}),{looks:{[w(2)]:'s2'},next:null}];
++  const got=await fetchShownLooks(async(url,init)=>{modes.push(init.cache);const p=pages[i++];return p instanceof Response?p:Response.json(p);},async()=>{},fresh);return {got,modes};};
++ // The town's ordinary read may be answered from the browser's 60-second copy, as before.
++ let r=await run(undefined);assert.equal(r.got.size,2);assert.deepEqual(r.modes,['default','default','default']);
++ r=await run(false);assert.deepEqual(r.modes,['default','default','default']);
++ // The read after a change never is: every page, and a page asked again, is fetched and replaces the kept copy.
++ r=await run(true);assert.equal(r.got.size,2);assert.deepEqual(r.modes,['reload','reload','reload']);assert.ok(SHOWN_PAGE_RETRY_MS.length>=1);
++ // The town's reader passes the flag on to the real read, and useLook asks for it after the server took the change.
++ const real=globalThis.fetch,seen=[];globalThis.fetch=async(url,init)=>{seen.push([url,init.cache]);return Response.json({looks:{[w(5)]:'s5'},next:null});};
++ try{const kept=[],reader=shownLooksReader(l=>kept.push([...l]));await reader();await reader(true);
++  assert.deepEqual(seen,[['/api/world/house-looks','default'],['/api/world/house-looks','reload']]);assert.deepEqual(kept,[[[w(5),'s5']],[[w(5),'s5']]]);
++ }finally{globalThis.fetch=real;}
+  const app=readFileSync(new URL('../src/world/WorldApp.tsx',import.meta.url),'utf8');
+- assert.match(app,/fetchShownLooks\(\)\.then\(read=>\{if\(read\)setShownLooks\(read\);\}\)/);assert.doesNotMatch(app,/fetchShownLooks\(\)\.then\(setShownLooks\)/);
++ assert.match(app,/showMyLook\(id\)\.then\(v=>\{if\(!v\)return;setMyLooks\(v\);setTryLook\(null\);reloadLooks\(true\);\}\)/);
++ assert.match(app,/useEffect\(\(\)=>\{reloadLooks\(\);\},\[reloadLooks\]\)/,'the read on load stays an ordinary one');
++});
++test('Swarm e9fa8dda finding 2: the town keeps the list of the read started last, whichever read ends last',async()=>{
++ const {shownLooksReader}=await import('../src/world/houseLooksClient.ts');
++ const w=n=>'0x'+String(n).padStart(40,'0'),list=look=>new Map([[w(1),look]]);
++ let shown=null;const open=[],asked=[],reader=shownLooksReader(l=>{shown=l.get(w(1));},fresh=>{asked.push(fresh);return new Promise(done=>open.push(done));});
++ // The audit's case: the read on load is still out when the player's change is answered and a second read starts.
++ const first=reader(),second=reader(true);assert.deepEqual(asked,[false,true]);
++ open[1](list('s2'));await second;assert.equal(shown,'s2');
++ open[0](list('s1'));await first;assert.equal(shown,'s2','the older read ended last and changed nothing');
++ // In order, each read is applied.
++ let p=reader();open[2](list('s3'));await p;assert.equal(shown,'s3');
++ // A newer read that fails leaves the list as it was, and does not let an older answer in after it.
++ const older=reader(),newer=reader();open[4](null);await newer;assert.equal(shown,'s3');open[3](list('s4'));await older;assert.equal(shown,'s3');
++ p=reader();open[5](list('s5'));await p;assert.equal(shown,'s5','and the next read works as usual');
+ });
