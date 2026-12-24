@@ -1,8 +1,10 @@
 # IMD Ember World — selected-source review
 
-**Current: [Submission38](Submission38/README.md) — fixes for the six findings of audit 664aa0be: GOLD claims, the ledger recovery and delegated wallets for the CloneX ships (World `0b6ddab`, not deployed).**
+**Current: [Submission39](Submission39/README.md) — fixes for the six findings of audit 938cc3d8: GOLD claims and delegated wallets for the CloneX ships (World `1f9ce51`, not deployed).**
 
-Read [Submission38/AUDIT_REQUEST.md](Submission38/AUDIT_REQUEST.md) first.
+Read [Submission39/AUDIT_REQUEST.md](Submission39/AUDIT_REQUEST.md) first.
+
+**Previous: [Submission38](Submission38/README.md) — fixes for the six findings of audit 664aa0be: GOLD claims, the ledger recovery and delegated wallets for the CloneX ships (World `0b6ddab`, not deployed).**
 
 **Previous: [Submission37](Submission37/README.md) — GOLD claims for NFT holders and the Genesis paid-mint GOLD book (World `f1f09ee`, not deployed), and delegated wallets for the CloneX ships (live).**
 

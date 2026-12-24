@@ -1,0 +1,444 @@
+diff --git a/migrations/0031_world_gold_claims.sql b/migrations/0031_world_gold_claims.sql
+index 36285af..4d757f4 100644
+--- a/migrations/0031_world_gold_claims.sql
++++ b/migrations/0031_world_gold_claims.sql
+@@ -29,7 +29,7 @@ CREATE TRIGGER world_gold_claim_programs_no_insert BEFORE INSERT ON world_gold_c
+ -- same contract cannot pay for it again. holder: who held it then (the vault, when a delegated wallet claimed).
+ CREATE TABLE world_gold_claim_tokens (
+  contract TEXT NOT NULL, token_id INTEGER NOT NULL CHECK(typeof(token_id)='integer'),
+- program TEXT NOT NULL, claim_id TEXT NOT NULL,
++ program TEXT NOT NULL, claim_id TEXT NOT NULL CHECK(typeof(claim_id)='text'),
+  holder TEXT NOT NULL CHECK(holder GLOB '0x*' AND length(holder)=42 AND substr(holder,3) NOT GLOB '*[^0-9a-f]*'),
+  PRIMARY KEY(contract,token_id)
+ ) WITHOUT ROWID;
+@@ -38,9 +38,10 @@ CREATE INDEX world_gold_claim_tokens_program ON world_gold_claim_tokens(program)
+ 
+ -- The book: one immutable entry for each press of Claim that credited something. Like the other GOLD books it is part of
+ -- world_gold_history below and of the balance check in server/economy-recovery.ts. WITHOUT ROWID: a REPLACE that names
+--- another entry's rowid would remove that entry.
++-- another entry's rowid would remove that entry. The keys are text only: a BLOB id is not equal to the text id it spells,
++-- but gives the same reference (audit 938cc3d8, finding 4).
+ CREATE TABLE world_gold_claims (
+- id TEXT PRIMARY KEY, wallet TEXT NOT NULL,
++ id TEXT PRIMARY KEY CHECK(typeof(id)='text'), wallet TEXT NOT NULL CHECK(typeof(wallet)='text'),
+  delta INTEGER NOT NULL CHECK(typeof(delta)='integer' AND delta>0),
+  kind TEXT NOT NULL CHECK(kind='nft-claim'),
+  reference TEXT NOT NULL UNIQUE, program TEXT NOT NULL,
+@@ -61,7 +62,7 @@ CREATE TRIGGER world_gold_claim_token_authority BEFORE INSERT ON world_gold_clai
+ END;
+ CREATE TRIGGER world_gold_claim_authority BEFORE INSERT ON world_gold_claims BEGIN
+  SELECT CASE WHEN NEW.reference IS NOT 'nft-claim:'||NEW.id THEN RAISE(ABORT,'INVALID_REFERENCE') END;
+- SELECT CASE WHEN EXISTS(SELECT 1 FROM world_gold_claims WHERE id=NEW.id) THEN RAISE(ABORT,'CLAIM_CLOSED') END;
++ SELECT CASE WHEN EXISTS(SELECT 1 FROM world_gold_claims WHERE id=NEW.id OR reference=NEW.reference) THEN RAISE(ABORT,'CLAIM_CLOSED') END;
+  SELECT CASE WHEN NEW.wallet NOT GLOB '0x*' OR length(NEW.wallet)<>42 OR substr(NEW.wallet,3) GLOB '*[^0-9a-f]*' OR NEW.wallet='0x0000000000000000000000000000000000000000' THEN RAISE(ABORT,'INVALID_ADDRESS') END;
+  SELECT CASE WHEN NEW.tokens IS NOT (SELECT COUNT(*) FROM world_gold_claim_tokens WHERE claim_id=NEW.id)
+   OR EXISTS(SELECT 1 FROM world_gold_claim_tokens WHERE claim_id=NEW.id AND program<>NEW.program) THEN RAISE(ABORT,'CLAIM_TOKENS_MISMATCH') END;
+diff --git a/server/clone-pods.ts b/server/clone-pods.ts
+index f1bb87b..7e1bec5 100644
+--- a/server/clone-pods.ts
++++ b/server/clone-pods.ts
+@@ -64,11 +64,14 @@ export async function podsHeld(chain:ChainAccess,wallet:string):Promise<Holding>
+  *  read 2026-12-23). v2 does not read v1, so both are asked: that day 163 of the 1,233 holders of the two ships had
+  *  delegated their wallet, 75 of them in v1 only. */
+ export const DELEGATE_V2='0x00000000000000447e69651d841bd8d104bed493',DELEGATE_V1='0x00000000000076a84fef008cdabe6409d2fe638b';
+-/** An answer of the registries is read only up to this many hex characters (about 4,400 v2 delegations to one wallet;
+- *  anyone can send a wallet delegations). A longer one is not decoded: see podsDelegated. */
+-export const PODS_ANSWER_MAX=2_000_000;
+-/** The bound of the GOLD claims' own lookup (server/gold-claims.ts; about 500 delegations). */
++/** The registries' answers are decoded only up to this many hex characters together (about 550 v2 delegations to one
++ *  wallet; anyone can send a wallet delegations). The Worker has 50 ms of CPU a request (wrangler.jsonc cpu_ms), and the
++ *  first decoding of 450,000 characters alone took 59 ms: past the limit the request is killed, not answered "not
++ *  checked" (Swarm 938cc3d8 finding 1). A longer answer is not decoded: see delegationsTo. */
+ export const DELEGATIONS_ANSWER_MAX=250_000;
++/** The call that asks both registries together is given this long, so that asking each by itself still fits in
++ *  READING_DEADLINE_MS; once one of them has answered by itself, the other is waited for this much longer. */
++export const TOGETHER_MS=5_000,OTHER_MS=1_500;
+ export const INCOMING=[{type:'function',name:'getIncomingDelegations',stateMutability:'view',inputs:[{name:'to',type:'address'}],outputs:[{name:'',type:'tuple[]',components:[
+   {name:'type_',type:'uint8'},{name:'to',type:'address'},{name:'from',type:'address'},{name:'rights',type:'bytes32'},{name:'contract_',type:'address'},{name:'tokenId',type:'uint256'},{name:'amount',type:'uint256'}]}]}] as const;
+ export const BY_DELEGATE=[{type:'function',name:'getDelegationsByDelegate',stateMutability:'view',inputs:[{name:'delegate',type:'address'}],outputs:[{name:'',type:'tuple[]',components:[
+@@ -78,30 +81,56 @@ export const BY_DELEGATE=[{type:'function',name:'getDelegationsByDelegate',state
+ const WHOLE_WALLET=1,ONE_CONTRACT=2,V1_TOKEN=3,V2_ERC1155=5;
+ /** The rights of a v2 delegation that is not limited to named ones. */
+ export const FULL_RIGHTS='0x'+'0'.repeat(64);
+-/** The ships that vaults lend this wallet: a vault that delegated to it (its whole wallet, the ship contract, or that one
+- *  token) and holds the ship's NFT now. Both registries list only delegations in force. A v2 delegation limited to
+- *  named rights does not count. Two eth_calls: both registries in one Multicall3 call, then the vaults' balances; `gone`
+- *  is asked between them (holding() below). When the first is refused or too long, each registry is asked once more by
+- *  itself, so that delegations sent to a wallet in one cannot hide its vaults in the other (Swarm 664aa0be finding 4):
+- *  what one of them lists still counts and the answer is marked `partial`. No answer from either, or not every balance,
+- *  is OwnershipUnavailable. */
+-export async function podsDelegated(chain:ChainAccess,wallet:string,gone:()=>boolean=()=>false):Promise<Holding>{
+-  const to=wallet.toLowerCase() as `0x${string}`,same=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
++/** What the registries list for `wallet`, as they returned it (undecoded; undefined: no usable answer of that one).
++ *  Both are asked in one Multicall3 call. When that has no usable answer, for whatever reason (an error, an HTTP status, a
++ *  timeout, an answer that is too long), each is asked once more by itself, so that delegations sent to a wallet in one
++ *  cannot hide its vaults in the other (Swarm 664aa0be finding 4, 938cc3d8 findings 2, 3 and 6). `gone` is asked in
++ *  between (holding() below). No answer from either is OwnershipUnavailable. */
++export async function delegationsTo(chain:ChainAccess,wallet:string,gone:()=>boolean=()=>false):Promise<{v2?:`0x${string}`;v1?:`0x${string}`}>{
++  const to=wallet.toLowerCase() as `0x${string}`;
+   const V2={target:DELEGATE_V2,allowFailure:false,callData:encodeFunctionData({abi:INCOMING,functionName:'getIncomingDelegations',args:[to]})} as const,
+     V1={target:DELEGATE_V1,allowFailure:false,callData:encodeFunctionData({abi:BY_DELEGATE,functionName:'getDelegationsByDelegate',args:[to]})} as const;
+-  const ask=async(calls:readonly (typeof V2|typeof V1)[]):Promise<`0x${string}`[]|null>=>{
+-    const {result,error}=await rpc(chain,'eth_call',[{to:MULTICALL3,data:encodeFunctionData({abi:multicall3Abi,functionName:'aggregate3',args:[calls]})},'latest']);
+-    if(error!==undefined||typeof result!=='string'||result.length>PODS_ANSWER_MAX)return null;
++  const ask=async(...calls:(typeof V2|typeof V1)[]):Promise<string|null>=>{
++    try{
++      const {result,error}=await rpc(chain,'eth_call',[{to:MULTICALL3,data:encodeFunctionData({abi:multicall3Abi,functionName:'aggregate3',args:[calls]})},'latest']);
++      return error!==undefined||typeof result!=='string'||result.length>DELEGATIONS_ANSWER_MAX?null:result;
++    }catch(e){if(e instanceof OwnershipUnavailable)return null;throw e;}
++  };
++  const open=(result:string|null,n:number):(`0x${string}`|undefined)[]=>{
++    if(result===null)return [];
+     try{
+       const out=decodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',data:result as `0x${string}`});
+-      return out.length===calls.length&&out.every(r=>r.success)?out.map(r=>r.returnData):null;
+-    }catch{return null;}
++      return out.length===n&&out.every(r=>r.success)?out.map(r=>r.returnData):[];
++    }catch{return [];}
+   };
+-  const both=await ask([V2,V1]);let listed:(`0x${string}`|undefined)[]=both??[];
+-  if(!both){
+-    if(gone())throw new OwnershipUnavailable();
+-    listed=(await Promise.all([ask([V2]).catch(()=>null),ask([V1]).catch(()=>null)])).map(r=>r?.[0]);
+-  }
++  let timer:ReturnType<typeof setTimeout>|undefined;
++  const together=await Promise.race([ask(V2,V1),new Promise<null>(done=>{timer=setTimeout(()=>done(null),TOGETHER_MS);})]).finally(()=>clearTimeout(timer));
++  const [v2,v1]=open(together,2);
++  if(v2&&v1)return {v2,v1};
++  if(gone())throw new OwnershipUnavailable();
++  // The one that answers first does not wait for the other's failure: only OTHER_MS more.
++  const alone=await new Promise<(string|null)[]>((done,fail)=>{
++    const got:(string|null)[]=[null,null];let left=2,wait:ReturnType<typeof setTimeout>|undefined;
++    [V2,V1].forEach((call,i)=>{ask(call).then(r=>{
++      got[i]=r;
++      if(!--left){clearTimeout(wait);done([...got]);}
++      else if(r!==null)wait=setTimeout(()=>done([...got]),OTHER_MS);
++    },fail);});
++  });
++  // Together they stay within the one bound: past it the longer answer is left out.
++  if((alone[0]?.length??0)+(alone[1]?.length??0)>DELEGATIONS_ANSWER_MAX)alone[alone[0]!.length>alone[1]!.length?0:1]=null;
++  const [a]=open(alone[0],1),[b]=open(alone[1],1);
++  if(!a&&!b)throw new OwnershipUnavailable();
++  return {v2:a,v1:b};
++}
++/** The ships that vaults lend this wallet: a vault that delegated to it (its whole wallet, the ship contract, or that one
++ *  token) and holds the ship's NFT now. Both registries list only delegations in force. A v2 delegation limited to
++ *  named rights does not count. The registries' lists (delegationsTo), then the vaults' balances in one eth_call; `gone`
++ *  is asked between them (holding() below). When only one registry had a usable answer, what it lists still counts and
++ *  the answer is marked `partial`. No answer from either, or not every balance, is OwnershipUnavailable. */
++export async function podsDelegated(chain:ChainAccess,wallet:string,gone:()=>boolean=()=>false):Promise<Holding>{
++  const to=wallet.toLowerCase() as `0x${string}`,same=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
++  const {v2,v1}=await delegationsTo(chain,to,gone);
+   const vaults:`0x${string}`[]=[],ids:bigint[]=[],pods:ClonePod[]=[],seen=new Set<string>();
+   const lends=(vault:string,covers:(pod:ClonePod)=>boolean)=>{
+     for(const pod of CLONE_PODS){
+@@ -110,8 +139,6 @@ export async function podsDelegated(chain:ChainAccess,wallet:string,gone:()=>boo
+       seen.add(key);vaults.push(v);ids.push(BigInt(pod.tokenId));pods.push(pod);
+     }
+   };
+-  const [v2,v1]=listed;
+-  if(!v2&&!v1)throw new OwnershipUnavailable();
+   const partial=v2&&v1?{}:{partial:true} as const;
+   try{
+     if(v2)for(const d of decodeFunctionResult({abi:INCOMING,functionName:'getIncomingDelegations',data:v2}))
+diff --git a/server/gold-claims.ts b/server/gold-claims.ts
+index 5669b62..afabf2b 100644
+--- a/server/gold-claims.ts
++++ b/server/gold-claims.ts
+@@ -7,7 +7,7 @@ import {economySessionClock,readEconomySession} from './economy-session.ts';
+ import {readJsonBody} from './json-body.ts';
+ import {worldGoldSchemaReady} from './world-gold-schema.ts';
+ import {MULTICALL3,OwnershipUnavailable,ownersOf,rpc,type ChainAccess,type HomeView} from './ownership.ts';
+-import {BY_DELEGATE,DELEGATE_V1,DELEGATE_V2,DELEGATIONS_ANSWER_MAX,FULL_RIGHTS,INCOMING} from './clone-pods.ts';
++import {BY_DELEGATE,FULL_RIGHTS,INCOMING,delegationsTo} from './clone-pods.ts';
+ import {isCloneXDrip} from './clonex-drip.ts';
+ import {GOLD_CLAIM_PROGRAMS,goldClaimProgram,type GoldClaimProgram,type GoldClaimView} from '../src/shared/goldClaims.ts';
+ // GOLD for NFT holders (owner decision 2026-12-24; src/shared/goldClaims.ts, migrations/0031).
+@@ -25,7 +25,8 @@ import {GOLD_CLAIM_PROGRAMS,goldClaimProgram,type GoldClaimProgram,type GoldClai
+ //   refuses a contract wallet, so a claim there would use the NFT up for GOLD nobody can spend (audit 664aa0be, finding 1).
+ //   A Safe's CloneX is claimed by an ordinary wallet the Safe delegated to.
+ // - A request that reads the chain spends the wallet's own share (20 a minute) before one unit of a budget all wallets
+-//   share. Looking and claiming have separate shared budgets, so looking cannot stop a claim (finding 5).
++//   share. Looking and claiming have separate shared budgets, the seat index's included (`home`'s second argument, in
++//   worker/app.ts), so looking cannot stop a claim (664aa0be and 938cc3d8, finding 5).
+ // Routes (worker/app.ts, only when WORLD_GOLD_CLAIMS is 'enabled'), signed-in wallets only, never cached:
+ //   GET  /api/world/gold-claims   what this wallet can claim, has already used, and cannot claim yet
+ //   POST /api/world/gold-claims   same origin, {program:"imd-agent"|"clonex-drip"}: credit what can be claimed now
+@@ -37,7 +38,7 @@ type Hex=`0x${string}`;
+ type Call={target:Hex;allowFailure:boolean;callData:Hex};
+ /** What the chain says of one programme: usable tokens and who holds each, and the seats that do not count yet. */
+ type Found={complete:boolean;tokens:Map<number,string>;waiting:{id:number;reason:'not-agent'|'offline-24h'|'not-seen'}[]};
+-export type GoldClaimsDeps={db?:D1Database;config:EconomyConfig|null;chain:ChainAccess;home:(wallet:string)=>Promise<HomeView>;now?:()=>number;client?:string;
++export type GoldClaimsDeps={db?:D1Database;config:EconomyConfig|null;chain:ChainAccess;home:(wallet:string,claim:boolean)=>Promise<HomeView>;now?:()=>number;client?:string;
+   allow?:(scope:'home'|'code',key:string)=>Promise<boolean>};
+ const ENUMERABLE=[{type:'function',name:'balanceOf',stateMutability:'view',inputs:[{name:'owner',type:'address'}],outputs:[{name:'',type:'uint256'}]},
+   {type:'function',name:'tokenOfOwnerByIndex',stateMutability:'view',inputs:[{name:'owner',type:'address'},{name:'index',type:'uint256'}],outputs:[{name:'',type:'uint256'}]},
+@@ -49,9 +50,9 @@ const fail=(status:number,error:string,extra:Record<string,string>={})=>reply(st
+ const same=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
+ 
+ /** One Multicall3 eth_call. Anything but one answer for each call is OwnershipUnavailable. */
+-async function many(chain:ChainAccess,calls:Call[],block:string,max=Infinity){
++async function many(chain:ChainAccess,calls:Call[],block:string){
+   const {result,error}=await rpc(chain,'eth_call',[{to:MULTICALL3,data:encodeFunctionData({abi:multicall3Abi,functionName:'aggregate3',args:[calls]})},block]);
+-  if(error!==undefined||typeof result!=='string'||result.length>max)throw new OwnershipUnavailable();
++  if(error!==undefined||typeof result!=='string')throw new OwnershipUnavailable();
+   let out:readonly {success:boolean;returnData:Hex}[];
+   try{out=decodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',data:result as Hex});}catch{throw new OwnershipUnavailable();}
+   if(out.length!==calls.length||out.some((r,i)=>!r.success&&!calls[i].allowFailure))throw new OwnershipUnavailable();
+@@ -81,8 +82,8 @@ async function clonesHeld(chain:ChainAccess,holders:string[],single:{holder:stri
+  *  rights does not count. The same rules as the ships' (server/clone-pods.ts podsDelegated). */
+ async function clonesLent(chain:ChainAccess,wallet:string):Promise<{complete:boolean;tokens:Map<number,string>}>{
+   const to=wallet as Hex,vaults=new Set<string>(),single=new Map<string,{holder:string;id:bigint}>();
+-  const [v2,v1]=await many(chain,[{target:DELEGATE_V2,allowFailure:false,callData:encodeFunctionData({abi:INCOMING,functionName:'getIncomingDelegations',args:[to]})},
+-    {target:DELEGATE_V1,allowFailure:false,callData:encodeFunctionData({abi:BY_DELEGATE,functionName:'getDelegationsByDelegate',args:[to]})}],'latest',DELEGATIONS_ANSWER_MAX);
++  // One registry without a usable answer (filled by a third party, say) does not hide the other's vaults (938cc3d8, finding 6).
++  const {v2,v1}=await delegationsTo(chain,to);
+   const lends=(vault:string,type:number,contract:string,id:bigint)=>{
+     const holder=vault.toLowerCase();if(holder===wallet)return;
+     // DelegationType in both registries: 1 the whole wallet, 2 one contract, 3 one ERC-721 token.
+@@ -90,11 +91,11 @@ async function clonesLent(chain:ChainAccess,wallet:string):Promise<{complete:boo
+     else if(type===3&&same(contract,CLONEX_CONTRACT)&&id>=BigInt(CLONEX.firstToken)&&id<=BigInt(CLONEX.lastToken))single.set(holder+id,{holder,id});
+   };
+   try{
+-    for(const d of decodeFunctionResult({abi:INCOMING,functionName:'getIncomingDelegations',data:v2.returnData}))if(same(d.to,to)&&d.rights===FULL_RIGHTS)lends(d.from,d.type_,d.contract_,d.tokenId);
+-    for(const d of decodeFunctionResult({abi:BY_DELEGATE,functionName:'getDelegationsByDelegate',data:v1.returnData}))if(same(d.delegate,to))lends(d.vault,d.type_,d.contract_,d.tokenId);
++    if(v2)for(const d of decodeFunctionResult({abi:INCOMING,functionName:'getIncomingDelegations',data:v2}))if(same(d.to,to)&&d.rights===FULL_RIGHTS)lends(d.from,d.type_,d.contract_,d.tokenId);
++    if(v1)for(const d of decodeFunctionResult({abi:BY_DELEGATE,functionName:'getDelegationsByDelegate',data:v1}))if(same(d.delegate,to))lends(d.vault,d.type_,d.contract_,d.tokenId);
+   }catch{throw new OwnershipUnavailable();}
+   const some=[...vaults].slice(0,VAULTS_MAX),ones=[...single.values()].slice(0,CLONES_PAGE),held=await clonesHeld(chain,some,ones);
+-  return {complete:held.complete&&some.length===vaults.size&&ones.length===single.size,tokens:held.tokens};
++  return {complete:v2!==undefined&&v1!==undefined&&held.complete&&some.length===vaults.size&&ones.length===single.size,tokens:held.tokens};
+ }
+ /** The wallet's own CloneX first. What vaults lend is read apart: anyone can send a wallet delegations, so a lookup that
+  *  fails or is too long never stops the wallet's own claim; the answer is then marked not complete. */
+@@ -106,7 +107,9 @@ async function clonexFound(wallet:string,deps:GoldClaimsDeps):Promise<Found>{
+ }
+ /** The wallet's seats that count now. `prove` reads ownerOf again: the household's own proof may be 30 s old. */
+ async function imdFound(wallet:string,deps:GoldClaimsDeps,prove:boolean):Promise<Found>{
+-  const view=await deps.home(wallet),ready=view.seats.filter(s=>s.counts).map(s=>s.tokenId),tokens=new Map<number,string>();
++  const view=await deps.home(wallet,prove),ready=view.seats.filter(s=>s.counts).map(s=>s.tokenId),tokens=new Map<number,string>();
++  // A claim whose seat index was refused and that names no seat is "not checked", never "nothing to claim".
++  if(prove&&!ready.length&&view.recheck==='limited')throw new OwnershipUnavailable();
+   const owners=prove&&ready.length?(await ownersOf(deps.chain,ready)).owners:null;
+   for(const id of ready)if(!owners||owners.get(id)===wallet)tokens.set(Number(id),wallet);
+   return {complete:!view.recheck,tokens,waiting:view.seats.flatMap(s=>s.counts?[]:[{id:Number(s.tokenId),reason:s.reason??'not-seen'}])};
+diff --git a/tests/clone-pods.test.mjs b/tests/clone-pods.test.mjs
+index e341f02..5bdf499 100644
+--- a/tests/clone-pods.test.mjs
++++ b/tests/clone-pods.test.mjs
+@@ -7,7 +7,7 @@ import {SESSION_COOKIE,sha256} from '../server/auth.ts';
+ import {reconcileWorldGold} from '../server/world-gold.ts';
+ import {payEconomyOrderGold} from '../server/economy-ledger.ts';
+ import {runGoldServiceJobs} from '../server/world-gold-delivery.ts';
+-import {createClonePodDelivery,handleClonePods,podsHeld,podsDelegated,podsOnSale,podsUnlocked,DELEGATE_V1,DELEGATE_V2,PODS_ANSWER_MAX,LENT_BUDGET,HOLDING_TTL_MS,READING_WAIT_MS,READING_MAX_AGE_MS,READING_DEADLINE_MS,PODS_PATH,CABIN_PATH} from '../server/clone-pods.ts';
++import {createClonePodDelivery,handleClonePods,podsHeld,podsDelegated,podsOnSale,podsUnlocked,DELEGATE_V1,DELEGATE_V2,DELEGATIONS_ANSWER_MAX,TOGETHER_MS,OTHER_MS,LENT_BUDGET,HOLDING_TTL_MS,READING_WAIT_MS,READING_MAX_AGE_MS,READING_DEADLINE_MS,PODS_PATH,CABIN_PATH} from '../server/clone-pods.ts';
+ import {CHAIN_TIMEOUT_MS,MULTICALL3} from '../server/ownership.ts';
+ import {CLONE_PODS,CLONE_POD_CONTRACT,clonePodById} from '../src/shared/clonePods.ts';
+ import {createWorker,clonePodSales} from '../worker/app.ts';
+@@ -38,10 +38,10 @@ function chain(balances){const c={reads:0,lookups:0,calls:[],asked:[],mode:'ok',
+   if(c.recorded)return Response.json({jsonrpc:'2.0',id:1,result:c.recorded});
+   const a=encodeFunctionResult({abi:INCOMING,functionName:'getIncomingDelegations',result:c.v2[to]??[]}),b=encodeFunctionResult({abi:BY_DELEGATE,functionName:'getDelegationsByDelegate',result:c.v1[to]??[]});
+   if(calls.length===1){const alone=c.registry==='one'?[]:c.registry==='refused'?[{success:false,returnData:'0x'}]:[{success:true,returnData:c.registry==='garbled'?'0x1234':which[0]===DELEGATE_V2?a:b}];
+-   const result=encodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',result:alone});return Response.json({jsonrpc:'2.0',id:1,result:c.registry==='long'?result+'0'.repeat(PODS_ANSWER_MAX):result});}
++   const result=encodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',result:alone});return Response.json({jsonrpc:'2.0',id:1,result:c.registry==='long'?result+'0'.repeat(DELEGATIONS_ANSWER_MAX):result});}
+   const out=c.registry==='one'?[{success:true,returnData:a}]:c.registry==='refused'?[{success:true,returnData:a},{success:false,returnData:'0x'}]:c.registry==='garbled'?[{success:true,returnData:'0x1234'},{success:true,returnData:b}]:[{success:true,returnData:a},{success:true,returnData:b}];
+   const result=encodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',result:out});
+-  return Response.json({jsonrpc:'2.0',id:1,result:c.registry==='long'?result+'0'.repeat(PODS_ANSWER_MAX):result});}
++  return Response.json({jsonrpc:'2.0',id:1,result:c.registry==='long'?result+'0'.repeat(DELEGATIONS_ANSWER_MAX):result});}
+  c.reads++;assert.equal(params[0].to,CLONE_POD_CONTRACT);
+  const down=failed(c.mode);if(down)return down;
+  const {args}=decodeFunctionData({abi:BALANCES,data:params[0].data});c.asked.push(args.map(x=>x.map(v=>typeof v==='string'?v.toLowerCase():v)));
+@@ -379,14 +379,15 @@ test('delegated wallets: a ship the wallet holds itself never waits for the regi
+ // Swarm 664aa0be finding 4: anyone can send a wallet delegations, and only the sender can take them back.
+ const spam=(n,wrap,patch)=>Array.from({length:n},(_,i)=>wrap(W,OTHER,{type_:2,contract_:'0x'+(i+1).toString(16).padStart(40,'0'),...patch}));
+ test('delegated wallets: delegations sent to a wallet to fill the registries’ answer do not close the ships its vaults lend',async t=>{
+- // The report's case: 560 rights-limited v2 delegations, and one vault in v1 or v2.
+- for(const list of ['v1','v2']){const f=await setup(t,{balances:{[VAULT]:[1,0]}});f.chain.v2[W]=spam(560,v2,{rights:SOME_RIGHTS});(f.chain[list][W]??=[]).push((list==='v2'?v2:v1)(W,VAULT));
+-  assert.deepEqual(await podsDelegated(f.chain,W),{exo:true,lux:false},list);assert.deepEqual(f.chain.calls,['v2+v1'],list);
+-  assert.equal((await f.call(CABIN_PATH+'exo')).status,200,list);assert.equal((await f.call(CABIN_PATH+'lux')).body.error,'POD_LOCKED',list);
+-  assert.deepEqual((await f.call(PODS_PATH)).body.checked,true,list);}
++ // The report's case: 560 rights-limited v2 delegations. A vault in v1 still opens its ship; one in v2 is "not checked".
++ {const f=await setup(t,{balances:{[VAULT]:[1,0]}});f.chain.v2[W]=spam(560,v2,{rights:SOME_RIGHTS});f.chain.v1[W]=[v1(W,VAULT)];
++  assert.deepEqual(await podsDelegated(f.chain,W),{exo:true,lux:false,partial:true});assert.equal((await f.call(CABIN_PATH+'exo')).status,200);
++  f.chain.v1[W]=[];f.chain.v2[W].push(v2(W,VAULT));f.state.now=NOW+HOLDING_TTL_MS;assert.equal((await f.call(CABIN_PATH+'exo')).body.error,'OWNERSHIP_UNAVAILABLE');assert.equal((await f.call(PODS_PATH)).body.checked,false);
++  // Fewer than the bound: a whole answer.
++  f.chain.v2[W]=[...spam(500,v2,{rights:SOME_RIGHTS}),v2(W,VAULT)];f.chain.calls.length=0;assert.deepEqual(await podsDelegated(f.chain,W),{exo:true,lux:false});assert.deepEqual(f.chain.calls,['v2+v1']);}
+  // Past the bound of one registry: the other one's vaults still count, and only what they do not lend is "not checked".
+  const v2Entry=7*64,v1Entry=5*64;
+- for(const [full,other,n] of [['v2','v1',Math.ceil(PODS_ANSWER_MAX/v2Entry)],['v1','v2',Math.ceil(PODS_ANSWER_MAX/v1Entry)]]){
++ for(const [full,other,n] of [['v2','v1',Math.ceil(DELEGATIONS_ANSWER_MAX/v2Entry)],['v1','v2',Math.ceil(DELEGATIONS_ANSWER_MAX/v1Entry)]]){
+   const f=await setup(t,{balances:{[VAULT]:[1,0]}});f.chain[full][W]=spam(n,full==='v2'?v2:v1,{});f.chain[other][W]=[(other==='v2'?v2:v1)(W,VAULT)];
+   assert.deepEqual(await podsDelegated(f.chain,W),{exo:true,lux:false,partial:true},full);assert.deepEqual([f.chain.calls,f.chain.reads],[['v2+v1','v2','v1'],1],full);
+   assert.equal((await f.call(CABIN_PATH+'exo')).status,200,full);
+@@ -399,9 +400,51 @@ test('delegated wallets: delegations sent to a wallet to fill the registries’
+   assert.deepEqual(f.served,[EXO.object],full);
+   // Replaced after the first call, the lookup asks neither registry again.
+   f.chain.calls.length=0;await assert.rejects(()=>podsDelegated(f.chain,W,()=>true),/OWNERSHIP_UNAVAILABLE/);assert.deepEqual(f.chain.calls,['v2+v1'],full);}
+- // Too long together, each short enough by itself: a whole answer.
+- const g=await setup(t,{balances:{[VAULT]:[0,1]}});g.chain.v2[W]=spam(2600,v2,{});g.chain.v1[W]=[...spam(3000,v1,{}).map(d=>({...d,vault:OTHER})),v1(W,VAULT)];
+- assert.deepEqual(await podsDelegated(g.chain,W),{exo:false,lux:true});assert.deepEqual(g.chain.calls,['v2+v1','v2','v1']);
++ // Each short enough by itself but too long together: only the shorter is read, so that both never cost more than one bound.
++ const g=await setup(t,{balances:{[VAULT]:[0,1],[VAULT2]:[1,0]}});g.chain.v2[W]=[...spam(400,v2,{}),v2(W,VAULT2)];g.chain.v1[W]=[...spam(400,v1,{}),v1(W,VAULT)];
++ assert.deepEqual(await podsDelegated(g.chain,W),{exo:false,lux:true,partial:true});assert.deepEqual(g.chain.calls,['v2+v1','v2','v1']);
++ g.chain.v1[W]=[...spam(700,v1,{}),v1(W,VAULT)];assert.deepEqual(await podsDelegated(g.chain,W),{exo:true,lux:false,partial:true});
++});
++test('Swarm 938cc3d8 finding 1: the longest answer that is decoded costs well under the Worker’s CPU a request',async t=>{
++ const cpu=Number(/"cpu_ms"\s*:\s*(\d+)/.exec(readFileSync(new URL('../wrangler.jsonc',import.meta.url),'utf8'))[1]);assert.equal(cpu,50);
++ // The first decoding in a fresh isolate is several times the later ones: 38 ms was measured at this bound, 59 ms at 450,000.
++ assert.ok(DELEGATIONS_ANSWER_MAX<=250_000);
++ const f=await setup(t);f.chain.v2[W]=spam(550,v2,{});let best=Infinity,length=0;const plain=f.chain.fetch;let kept;
++ f.chain.fetch=async(url,init)=>{kept??=await (await plain(url,init)).text();length=kept.length;return new Response(kept);};
++ for(let i=0;i<8;i++){const at=performance.now();assert.deepEqual(await podsDelegated(f.chain,W),{exo:false,lux:false});best=Math.min(best,performance.now()-at);}
++ assert.ok(length>DELEGATIONS_ANSWER_MAX*.95&&length<=DELEGATIONS_ANSWER_MAX+100,String(length));assert.ok(best<cpu/2,best+' ms');
++});
++test('Swarm 938cc3d8 finding 2: whatever way the joint call fails, each registry is asked by itself',async t=>{
++ for(const [name,answer] of [['http',()=>new Response('no',{status:503})],['too large',()=>new Response('no',{status:413})],['not json',()=>new Response('<html>')],['network',()=>{throw new TypeError('fetch failed');}],['error',()=>Response.json({jsonrpc:'2.0',id:1,error:{code:-32000}})],['no result',()=>Response.json({jsonrpc:'2.0',id:1})]]){
++  const f=await setup(t,{balances:{[VAULT]:[1,0],[VAULT2]:[0,1]}});f.chain.v1[W]=[v1(W,VAULT)];f.chain.v2[W]=[v2(W,VAULT2)];const plain=f.chain.fetch;let first=true;
++  f.chain.fetch=async(url,init)=>{if(first){first=false;return answer();}return plain(url,init);};
++  assert.deepEqual(await podsDelegated(f.chain,W),{exo:true,lux:true},name);assert.deepEqual([f.chain.calls,f.chain.reads],[['v2','v1'],1],name);}
++});
++test('Swarm 938cc3d8 findings 2 and 3: a joint call that hangs, then one registry that hangs, still leave time for the other’s vaults',async t=>{
++ for(const [hung,other] of [['v2','v1'],['v1','v2']]){
++  const f=await setup(t,{balances:{[VAULT]:[1,0]}});f.chain[other][W]=[(other==='v2'?v2:v1)(W,VAULT)];
++  const plain=f.chain.fetch,asked=[];f.chain.fetch=(url,init)=>{const {to,data}=JSON.parse(init.body).params[0];if(to!==MULTICALL3)return plain(url,init);
++   const which=decodeFunctionData({abi:multicall3Abi,data}).args[0].map(x=>x.target.toLowerCase()===DELEGATE_V2?'v2':'v1').join('+');asked.push(which);return which===other?plain(url,init):new Promise(()=>{});};
++  const until=async done=>{for(let i=0;i<500&&!done();i++)await turn();};
++  t.mock.timers.enable({apis:['setTimeout']});
++  try{
++   let answer=null;void f.call(CABIN_PATH+'exo').then(r=>{answer=r;});await until(()=>asked.length);
++   t.mock.timers.tick(TOGETHER_MS-1);await until(()=>false);assert.deepEqual(asked,['v2+v1'],'the joint call has its own time');
++   t.mock.timers.tick(1);await until(()=>asked.length===3);assert.deepEqual(asked,['v2+v1','v2','v1']);await until(()=>false);
++   t.mock.timers.tick(OTHER_MS-1);await until(()=>false);assert.equal(answer,null);assert.equal(f.chain.reads,1,'only its own ships were read so far');
++   t.mock.timers.tick(1);await until(()=>answer);assert.equal(answer.status,200,hung+' hangs');assert.ok(TOGETHER_MS+OTHER_MS<READING_DEADLINE_MS/1.9);
++  }finally{t.mock.timers.reset();}
++ }
++});
++test('Swarm 938cc3d8 finding 3: a registry that fails at once does not hurry the other one',async t=>{
++ const f=await setup(t,{balances:{[VAULT]:[1,0]}});f.chain.v1[W]=[v1(W,VAULT)];const plain=f.chain.fetch;let release=null;
++ f.chain.fetch=(url,init)=>{const {to,data}=JSON.parse(init.body).params[0];if(to!==MULTICALL3)return plain(url,init);
++  const which=decodeFunctionData({abi:multicall3Abi,data}).args[0];return which.length===1&&which[0].target.toLowerCase()===DELEGATE_V1?new Promise(done=>{release=()=>done(plain(url,init));}):new Response('no',{status:503});};
++ const until=async done=>{for(let i=0;i<500&&!done();i++)await turn();};t.mock.timers.enable({apis:['setTimeout']});
++ try{let answer=null;void podsDelegated(f.chain,W).then(r=>{answer=r;},e=>{answer=e;});await until(()=>release);await until(()=>false);
++  t.mock.timers.tick(OTHER_MS*3);await until(()=>false);assert.equal(answer,null,'still waiting for the only one that can answer');
++  release();await until(()=>answer);assert.deepEqual(answer,{exo:true,lux:false,partial:true});
++ }finally{t.mock.timers.reset();}
+ });
+ test('delegated wallets: a wallet that bought or holds every ship it lacks is not looked up; GOLD and vaults add up',async t=>{const f=await setup(t,{balances:{[W]:[0,1],[VAULT]:[1,0]}});
+  await f.buy(EXO);assert.deepEqual((await f.call(PODS_PATH)).body,{signedIn:true,checked:true,nft:{exo:false,lux:true},gold:{exo:true,lux:false},price:{exo:'600',lux:'6000'},onSale:true});
+@@ -457,7 +500,7 @@ test('delegated wallets: failing lookups never use up the budget of the ship the
+  const used=new Map(),n=key=>used.get(key)??0;f.state.allow=async(scope,key)=>{if(key.startsWith('clonex-pods:'))return true;if(n(key)>=(scope==='home'?20:180))return false;used.set(key,n(key)+1);return true;};
+  const OWN='chain:clonex-pods:'+W,SHARED='chain:clonex-pods',LENT_OWN=LENT_BUDGET+':'+W;
+  for(let i=0;i<40;i++){const r=await f.call(PODS_PATH);assert.deepEqual([r.status,r.body.checked,r.body.nft],[200,false,{exo:true,lux:false}],'the ship it holds shows, the other is "not checked"');}
+- assert.deepEqual([n(OWN),n(SHARED),n(LENT_OWN),n(LENT_BUDGET),f.chain.reads,f.chain.lookups],[1,1,20,20,1,20],'the lookups stop at their own share; the first read spent one unit');
++ assert.deepEqual([n(OWN),n(SHARED),n(LENT_OWN),n(LENT_BUDGET),f.chain.reads,f.chain.lookups],[1,1,20,20,1,60],'the lookups stop at their own share (a failed one asks each registry by itself too: three calls); the first read spent one unit');
+  // Half a minute on, the kept answer has aged: the wallet's own ship is read again and opens, in the same minute.
+  f.state.now=NOW+HOLDING_TTL_MS;assert.equal((await f.call(CABIN_PATH+'exo')).status,200);assert.deepEqual([n(OWN),n(SHARED),f.chain.reads],[2,2,2]);
+  // And another holder is served from the shared budget the lookups did not touch.
+diff --git a/tests/gold-claims-chain.mjs b/tests/gold-claims-chain.mjs
+index ea05e8e..f2be24c 100644
+--- a/tests/gold-claims-chain.mjs
++++ b/tests/gold-claims-chain.mjs
+@@ -20,7 +20,7 @@ export function claimsChain({clones={},seats={}}={}){
+  const word=v=>encodeAbiParameters([{type:'uint256'}],[v]);
+  c.fetch=async(url,init)=>{
+   const {method,params:[{to,data},block]}=JSON.parse(init.body);assert.equal(method,'eth_call');assert.equal(to,MULTICALL3);
+-  const [calls]=decodeFunctionData({abi:multicall3Abi,data}).args,registry=calls[0].target.toLowerCase()===DELEGATE_V2;
++  const [calls]=decodeFunctionData({abi:multicall3Abi,data}).args,registry=[DELEGATE_V2,DELEGATE_V1].includes(calls[0].target.toLowerCase());
+   c.asked.push({registry,block,targets:calls.map(x=>x.target.toLowerCase())});await c.before?.(registry?'registry':'tokens',block);
+   const mode=registry?c.registry:c.mode;
+   if(mode==='http')return new Response('no',{status:500});
+diff --git a/tests/gold-claims.test.mjs b/tests/gold-claims.test.mjs
+index 6db1246..9706168 100644
+--- a/tests/gold-claims.test.mjs
++++ b/tests/gold-claims.test.mjs
+@@ -25,8 +25,8 @@ async function setup(t,{clones={},owners={},seats={}}={}){
+  const f=await fixture();t.after(f.close);
+  const session=async(token,wallet,patch={})=>f.db.raw.prepare('INSERT INTO sessions(token_hash,address,chain_id,created_at,expires_at,nonce,wallet_type,verification_method) VALUES(?,?,1,?,?,?,?,?)').run(await sha256(token),wallet,NOW-1,NOW+3600000,'claim-'+token[0],patch.type??'EOA',patch.method??'ECDSA');
+  await session(TOKEN,W);await session(TOKEN_B,B);
+- const c=claimsChain({clones,seats:owners}),state={now:NOW,allow:undefined,config:f.config,recheck:undefined,homeFails:false,db:f.db};
+- const home=async wallet=>{if(state.homeFails)throw new OwnershipUnavailable();return {address:wallet,seats:seats[wallet]??[],eligible:0,size:null,block:1,checkedAt:state.now,presence:'fresh',...state.recheck?{recheck:state.recheck}:{}};};
++ const c=claimsChain({clones,seats:owners}),state={now:NOW,allow:undefined,config:f.config,recheck:undefined,homeFails:false,homeAsked:[],db:f.db};
++ const home=async (wallet,claim)=>{state.homeAsked.push(claim);if(state.homeFails)throw new OwnershipUnavailable();return {address:wallet,seats:seats[wallet]??[],eligible:0,size:null,block:1,checkedAt:state.now,presence:'fresh',...state.recheck?{recheck:state.recheck}:{}};};
+  const call=async({method='GET',cookie=TOKEN,origin=ORIGIN,body,type='application/json',path=GOLD_CLAIMS_PATH}={})=>{
+   const headers={...cookie?{cookie:SESSION_COOKIE+'='+cookie}:{},...origin?{origin}:{},...body===undefined?{}:{'content-type':type}};
+   const r=await handleGoldClaims(new Request(ORIGIN+path,{method,headers,body:body===undefined?undefined:typeof body==='string'?body:JSON.stringify(body)}),{db:state.db,config:state.config,chain:c,home,now:()=>state.now,allow:state.allow,client:'ip:1'});
+@@ -115,6 +115,14 @@ test('a delegate lookup that fails or is too long never stops the wallet’s own
+   f.chain.registry='ok';assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:1,gold:1000},registry+': the rest later');
+  }
+ });
++test('Swarm 938cc3d8 finding 6: delegations sent to a delegate in one registry do not hide the vaults of the other',async t=>{
++ const junk=(n,make)=>Array.from({length:n},(_,i)=>make(W,OTHER,{type_:2,contract_:'0x'+(i+1).toString(16).padStart(40,'0')}));
++ for(const [full,other,make,vault] of [['v2','v1',v2,v1],['v1','v2',v1,v2]]){
++  const f=await setup(t,{clones:{[D1]:W,[D2]:VAULT}});f.chain[full]={[W]:junk(800,make)};f.chain[other]={[W]:[vault(W,VAULT)]};
++  const look=(await f.call()).body.programs['clonex-drip'];assert.deepEqual([look.complete,look.claimable],[false,[D1,D2]],full);
++  assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:2,gold:2000},full);
++ }
++});
+ test('large holders are read in pages at one block; past the limits the answer says it is not complete',async t=>{
+  const f=await setup(t),fill=(n,owner)=>Object.fromEntries(CLONEX_DRIP_IDS.slice(0,n).map(id=>[id,owner]));
+  f.chain.clones=fill(CLONES_PAGE*2+7,W);
+@@ -135,6 +143,10 @@ test('no answer from the chain is "unavailable": nothing is credited, and one pr
+  const v=(await f.call()).body.programs;assert.deepEqual([v['clonex-drip'].state,v['imd-agent'].state],['ok','unavailable']);assert.equal((await f.claim('imd-agent')).status,503);
+  assert.deepEqual([count(f,'world_gold_claims'),count(f,'world_gold_claim_tokens'),book(f)],[0,0,0]);
+  f.state.homeFails=false;f.state.recheck='limited';assert.deepEqual([(await f.call()).body.programs['imd-agent'].complete,(await f.claim('imd-agent')).body.claimed.tokens],[false,1],'a limited household still claims the seats it names');
++ // A limited household that names no usable seat was not checked: the claim says so instead of "nothing to claim".
++ for(const none of [[],[seat(5,false)]]){f.seats[W]=none;const r=await f.claim('imd-agent');assert.deepEqual([r.status,r.body.error,r.headers.get('retry-after')],[503,'OWNERSHIP_UNAVAILABLE','30']);assert.equal((await f.call()).body.programs['imd-agent'].complete,false);}
++ f.state.recheck=undefined;assert.deepEqual((await f.claim('imd-agent')).body.claimed,{tokens:0,gold:0});
++ f.state.homeAsked.length=0;await f.call();await f.claim('imd-agent');assert.deepEqual(f.state.homeAsked,[false,true],'the household is told a claim from a look');
+ });
+ test('a call that failed inside a batch is not read as a number',async t=>{
+  const f=await setup(t,{clones:{[D1]:W,[D2]:W}});f.chain.mode='refused';
+@@ -227,6 +239,18 @@ test('no form of REPLACE passes the database rules, and a balance is never reset
+  for(const verb of ['INSERT','INSERT OR REPLACE','REPLACE'])for(const program of ['clonex-drip','new'])assert.throws(()=>raw.exec(`${verb} INTO world_gold_claim_programs VALUES('${program}','${CLONEX}',1000000,1,19764,19764)`),/IMMUTABLE_CLAIM_PROGRAM/,verb+program);
+  for(const table of ['world_gold_claims','world_gold_claim_tokens','world_gold_claim_programs'])assert.throws(()=>raw.exec(`UPDATE OR REPLACE ${table} SET program='x'`),/IMMUTABLE/);
+ });
++test('Swarm 938cc3d8 finding 4: a claim’s keys are text; no other type can pass for an existing entry',async t=>{
++ const f=await setup(t),raw=f.db.raw,blob=s=>new TextEncoder().encode(s);
++ const token=(verb,id,n)=>raw.prepare(verb+" INTO world_gold_claim_tokens(contract,token_id,program,claim_id,holder) VALUES(?,?,'clonex-drip',?,?)").run(CLONEX,n,id,W);
++ const entry=(verb,id,reference='nft-claim:A',wallet=W)=>raw.prepare(verb+" INTO world_gold_claims(id,wallet,delta,kind,reference,program,tokens,created_ms) VALUES(?,?,1000,'nft-claim',?,'clonex-drip',1,?)").run(id,wallet,reference,NOW);
++ token('INSERT','A',D1);entry('INSERT','A');assert.equal(book(f),1000);
++ for(const verb of ['INSERT','INSERT OR REPLACE','REPLACE']){
++  assert.throws(()=>token(verb,blob('A'),D2),/CHECK/,verb);assert.throws(()=>entry(verb,blob('A')),/CLAIM_CLOSED/,verb+': the reference is taken');}
++ token('INSERT','B',D2);assert.throws(()=>entry('INSERT','B','nft-claim:B',blob(W)),/CHECK|INVALID/);assert.throws(()=>entry('INSERT OR REPLACE',blob('B'),'nft-claim:B'),/CLAIM_TOKENS_MISMATCH|CHECK/);
++ // The two columns' own checks, without the triggers.
++ raw.exec('DROP TRIGGER world_gold_claim_authority');for(const verb of ['INSERT','INSERT OR REPLACE'])assert.throws(()=>entry(verb,blob('A')),/CHECK/,verb);
++ assert.deepEqual([book(f),count(f,'world_gold_claims'),raw.prepare('SELECT typeof(id) t FROM world_gold_claims').get().t],[1000,1,'text']);
++});
+ test('a programme can never pay for more NFTs than its number, even if the application named wrong ones',async t=>{
+  const f=await setup(t),p=goldClaimProgram('clonex-drip'),pay=ids=>creditGoldClaim(f.db,{program:p,wallet:W,tokens:new Map(ids.map(id=>[id,W])),tokenHash:hash,config:f.config,nowMs:NOW}),hash=await sha256(TOKEN);
+  const all=Array.from({length:3053},(_,i)=>i+1);
+@@ -252,3 +276,17 @@ test('the Worker opens the routes only with WORLD_GOLD_CLAIMS, and uses the hous
+  assert.deepEqual((await (await call(on,'POST',{program:'imd-agent'})).json()).claimed,{tokens:1,gold:2000},'seen online under this owner within 24 h');
+  assert.doesNotMatch(readFileSync(new URL('../wrangler.jsonc',import.meta.url),'utf8'),/WORLD_GOLD_CLAIMS/,'the setting is not turned on in the repository');
+ });
++test('Swarm 938cc3d8 finding 5: lookers who use up the seat index budget cannot stop a claim of a seat only the index names',async t=>{
++ const f=await fixture();t.after(f.close);const now=START,chain=claimsChain({clones:{},seats:{7:W}}),imd=fakeImd({seats:{7:'707'},owners:Array(2000).fill(null),online:[7]});
++ const w=worldSetup({imd,chain:fakeChain({owners:{}})});let indexed=0;
++ const fetcher=async(url,init)=>String(url).includes('/getNFTsForOwner')?(indexed++,Response.json({ownedNfts:String(url).toLowerCase().includes(W.slice(2))?[{contract:{address:SEAT_COLLECTION},tokenId:'7'}]:[],totalCount:1,pageKey:null})):chain.fetch(url,init);
++ const worker=createWorker(w.gateway,fetcher,()=>now,undefined,()=>undefined,{config:async()=>f.config}),spent=new Map();let looked=false;
++ const env={...w.env,DB:f.db,WORLD_GOLD_CLAIMS:'enabled',CHAIN_LIMITER:{limit:async({key})=>{spent.set(key,(spent.get(key)??0)+1);return {success:key!=='chain:gold-claims:home'&&key!=='gold-claims:home'};}}};
++ f.db.raw.prepare('INSERT INTO sessions(token_hash,address,chain_id,created_at,expires_at,nonce,wallet_type,verification_method) VALUES(?,?,1,?,?,?,?,?)').run(await sha256(TOKEN),W,now-1,now+3600000,'worker','EOA','ECDSA');
++ const call=async(method='GET',body)=>worker.fetch(new Request(ORIGIN+GOLD_CLAIMS_PATH,{method,headers:{cookie:SESSION_COOKIE+'='+TOKEN,origin:ORIGIN,...body?{'content-type':'application/json'}:{}},body:body&&JSON.stringify(body)}),env,{waitUntil(){}});
++ const seen=(await (await call()).json()).programs['imd-agent'];looked=true;
++ assert.deepEqual([looked,seen.complete,seen.claimable,indexed],[true,false,[],0],'the look was refused, and says it is not complete');
++ const r=await (await call('POST',{program:'imd-agent'})).json();
++ assert.deepEqual(r.claimed,{tokens:1,gold:2000},'the claim reads the index at once, on a budget of its own');assert.equal(book(f),2000);assert.equal(indexed,1);
++ assert.deepEqual([...spent.keys()].map(k=>k.replace(/^chain:/,'')),['gold-claims:home','gold-claims-write:home']);
++});
+diff --git a/worker/app.ts b/worker/app.ts
+index 03fe66c..249b204 100644
+--- a/worker/app.ts
++++ b/worker/app.ts
+@@ -284,7 +284,11 @@ export function createWorker(gateway:ReadGateway,chainFetch:typeof fetch=upstrea
+       // GOLD for NFT holders (2026-12-24, server/gold-claims.ts): closed unless WORLD_GOLD_CLAIMS is 'enabled' (after migrations/0031).
+       if(env.WORLD_GOLD_CLAIMS==='enabled'&&path===GOLD_CLAIMS_PATH){
+         const claims=await handleGoldClaims(request,{db:env.DB,config:await economy.config().catch(()=>null),chain:chainAccess(request,env,chainFetch),now,client:rateLimitKey(ip),allow:(scope,key)=>allow(scope,key),
+-          home:wallet=>ownership.home(wallet,{chain:chainAccess(request,env,chainFetch),db:env.DB,now:now(),waitUntil,budget:()=>allow('chain','gold-claims:home'),clock:now},true)});
++          home:(wallet,claim)=>{
++            // A claim's seat index read is counted apart from the looks'. As its lane too: an answer a look left "refused"
++            // in the last 30 s is read again for the claim.
++            const budget=()=>allow('chain',claim?'gold-claims-write:home':'gold-claims:home');
++            return ownership.home(wallet,{chain:chainAccess(request,env,chainFetch),db:env.DB,now:now(),waitUntil,budget,...claim?{lane:budget}:{},clock:now},true);}});
+         if(claims)return claims;
+       }
+       // World chronicle (2026-12-18): public, read-only history of each home and of the town (server/chronicle.ts).

@@ -1,0 +1,41 @@
+World source 1f9ce517579203ef831705e2a9b7f6cb6bda8ef1
+Full suite on these exact file contents (four shards, added up):
+ℹ tests 4442
+ℹ pass 4436
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 5
+ℹ todo 0
+The one failure is expected: "the locked wallet files match the audited version". It names server/economy-recovery.ts and
+server/world-gold.ts. Their recorded hashes were NOT updated; that waits for this review.
+tsc --noEmit: 0 errors. vite build: ok. wrangler deploy --dry-run: ok.
+
+Removal checks: one new guard taken out at a time; the number is how many tests of the related files then fail.
+F1 the bound itself (2,000,000 again): 2 fail
+F1 the length is not checked: 2 fail
+F1 both single answers together may pass the bound: 1 fail
+F1 past the bound the shorter answer is dropped instead of the longer: 1 fail
+F2 a failed joint call is thrown on: 2 fail
+F2 the joint call has no time of its own: 1 fail
+F3 no limit on waiting for the second registry: 1 fail
+F3 a registry that failed starts that limit for the other: 1 fail (no test saw this at first; one was added)
+F4 the entry id may be any type: 1 fail
+F4 claim_id may be any type: 1 fail
+F4 the wallet may be any type: 1 fail
+F4 an existing reference is not refused by the trigger: 1 fail
+F5 claims and lookups share the seat index budget: 1 fail
+F5 a claim does not read again what a lookup left refused: 1 fail
+F5 the household is not told a claim from a look: 2 fail
+F5 a claim that could not check answers "0 claimed": 1 fail
+F6 one registry's answer is reported as complete: 1 fail
+F6 the registries are not asked one by one: 4 fail
+restored: 87 tests, 0 fail
+The reproductions of job 938cc3d8, run again on this code:
+BLOB claim id, then REPLACE by reference: refused (CHECK on typeof, then CLAIM_CLOSED); the balance stays 1,000 (it reached 9,000).
+Joint call failing as JSON error, HTTP 503, not JSON, network error: each registry is asked by itself, both ships open.
+One registry hanging: the other's vaults after about 1.5 s more (it waited for the whole timeout).
+
+CPU of one delegation lookup, Node 24 on a PC (first lookup in a new process / median once warm), one measurement each:
+247,334 characters (550 v2 delegations with limited rights): 38 / 7 ms. The same with full rights, each vault then read: 42 / 10 ms.
+448,934 characters (1,000 delegations, limited rights): 59 / 13 ms. This is why the bound is 250,000 and not the 450,000 the finding proposed.
+Not measured on Cloudflare.

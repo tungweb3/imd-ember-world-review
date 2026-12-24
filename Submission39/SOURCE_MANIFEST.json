@@ -1,0 +1,1044 @@
+{
+ "schema": "imd-ember-world-review-selected-source/v1",
+ "submission": 39,
+ "previousSource": "0b6ddab",
+ "liveSource": "31852d6",
+ "privateSource": "1f9ce517579203ef831705e2a9b7f6cb6bda8ef1",
+ "files": [
+  {
+   "path": "migrations/0031_world_gold_claims.sql",
+   "role": "review",
+   "sinceSubmission38": "M",
+   "againstLive": "A",
+   "bytes": 7874,
+   "sha256": "6033556c3ce34b78a6caa95ba8f8db957604c044feec15947b69b15ae44170a9",
+   "blob": "4d757f4284df334d8b186e02f20ebb9a46e17298"
+  },
+  {
+   "path": "server/clone-pods.ts",
+   "role": "review",
+   "sinceSubmission38": "M",
+   "againstLive": "M",
+   "bytes": 23597,
+   "sha256": "f2ce882fc1a4ad4c9f4220f9246da052ddb65031be5d8751efca8e2fcf390670",
+   "blob": "7e1bec55e4bcb776f8adc4672e53d668dd3c6743"
+  },
+  {
+   "path": "server/gold-claims.ts",
+   "role": "review",
+   "sinceSubmission38": "M",
+   "againstLive": "A",
+   "bytes": 18720,
+   "sha256": "83f4eb7d0de740af188562db1c90a5f412e0e8c4552e6db297dbd0686b9f4fa3",
+   "blob": "afabf2b16c24b78c41188380700eb0abacc3ebca"
+  },
+  {
+   "path": "tests/clone-pods.test.mjs",
+   "role": "review",
+   "sinceSubmission38": "M",
+   "againstLive": "M",
+   "bytes": 64809,
+   "sha256": "4d6807fd09451c05f0fe667b19a140e9ed43ec6a23cc61cdadebeca1add88847",
+   "blob": "5bdf499f542e00a7fbaa9cad2191c99cd9f3c970"
+  },
+  {
+   "path": "tests/gold-claims-chain.mjs",
+   "role": "review",
+   "sinceSubmission38": "M",
+   "againstLive": "A",
+   "bytes": 4483,
+   "sha256": "c2e67152549d7a1bddaed4b3887bccc701b6dc92fc83d8e0fffbc20771246cb6",
+   "blob": "f2be24c6bcbee78cb201f97ac929929b58ce05cb"
+  },
+  {
+   "path": "tests/gold-claims.test.mjs",
+   "role": "review",
+   "sinceSubmission38": "M",
+   "againstLive": "A",
+   "bytes": 34075,
+   "sha256": "a333918ceaba7a2e23fea96a0419101537ab2bad1bdf6607e63f548af275626d",
+   "blob": "9706168f9f19f9fee5a9ccd2fe1152d267de50e7"
+  },
+  {
+   "path": "worker/app.ts",
+   "role": "review",
+   "sinceSubmission38": "M",
+   "againstLive": "M",
+   "bytes": 33867,
+   "sha256": "b1005bd1f1ae4fb29d13b143b53cada535ddb1792ccf570e5cd4a4a868172942",
+   "blob": "249b2042351439944938cdf18edd90eee8e3df13"
+  },
+  {
+   "path": "server/economy-recovery.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "M",
+   "bytes": 35061,
+   "sha256": "e3c47c8e74da795ad4d28fc9f493e4f79b33c8d76dec23ac60efa0e839cdf24a",
+   "blob": "aa18e585b9934c1381fccab090b7ae32fc7f0919"
+  },
+  {
+   "path": "src/world/GoldClaims.tsx",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 8443,
+   "sha256": "ac2e6b62d965ddcd05104f2dd1c8e37a76ff579af2ac44e2a387bad80b6a494d",
+   "blob": "d46f98f368227b1428883029b2105f631fa564f1"
+  },
+  {
+   "path": "tests/genesis-gold.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 37411,
+   "sha256": "271bfb56a3a8020f647e436284e517c6efbf64ab7e64f1942c0a429909c60c58",
+   "blob": "876ba443741bc434ac0a9664cd4bafc95881371a"
+  },
+  {
+   "path": "tests/gold-claims-recovery.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 8662,
+   "sha256": "ca73fb9aec6384daac193efc925f3f6c97fee71a24193c0f009d84ee9dfc0ab9",
+   "blob": "699082af84c869953278b2b895aff075eeff0156"
+  },
+  {
+   "path": "tests/gold-claims-ui.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 7959,
+   "sha256": "91f42e95d2c1d63f3fa74beef1f6d61620e508fa49afbc054763fc37502c929a",
+   "blob": "33bcb20c673ed43b14ae760afd6223c591c710f6"
+  },
+  {
+   "path": "scripts/economy-recovery.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 8740,
+   "sha256": "1ddeed1c6f34c7d3fab9d48840be085b837dbc480cb4ec17ab152921e877276d",
+   "blob": "76b5bcd2b405c1faf61c914475454188838c8470"
+  },
+  {
+   "path": "migrations/0032_genesis_gold_cursor.sql",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 409,
+   "sha256": "8e2f2d92de480d540e1afc1d606914b38fb3d186228972a10f4115cdc27a0475",
+   "blob": "4a0fe5ff93b9e6cb3879803dcfb0d63278033d6f"
+  },
+  {
+   "path": "package.json",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "M",
+   "bytes": 1362,
+   "sha256": "4358b3f85a99f33176850ba9b7ae49b0fe9437858519830ca93b511dea922d1c",
+   "blob": "faea8d3e937989934faf35e9ffec8f15e1bf28a1"
+  },
+  {
+   "path": "server/clonex-drip.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 17797,
+   "sha256": "a7f71c0ddc5c12d4e5a3c096bc11dbfa5704562f1515634af0eeb06a8c5b50f0",
+   "blob": "51eb8a0cd5a3fcc51949dae4a150af0aa6f4fd04"
+  },
+  {
+   "path": "server/genesis-deployments.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 1163,
+   "sha256": "b27e55ff84b9e1bdbd831977e7ec28d4a2385cb97fddffc5667d471046bc0384",
+   "blob": "f28c0f1f535666a231f0eaf71fa0d3bdfdf86282"
+  },
+  {
+   "path": "server/genesis-gold-reader.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 12238,
+   "sha256": "fa50c2dc479ce21ceccfabe09802c3b41d20dc355af28b66d3a5acd82df8c99a",
+   "blob": "eec076d85d25fde3835c0cb4411a2c8e7bc269bd"
+  },
+  {
+   "path": "server/genesis-gold-service.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 4958,
+   "sha256": "c84598d9cdb897a7b1b43048b9e412cfb46b12b5f123f55d017b601c22b36e66",
+   "blob": "d2440d541487e4b35607502e9cff1c141b7cc759"
+  },
+  {
+   "path": "server/genesis-gold.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 16507,
+   "sha256": "337e29269c5aee58ab61792c6450fc3580b9720705bbd52e10fe66190e7f511c",
+   "blob": "8a48da5790cde4ffa24d2fba3e2ef03226cb960c"
+  },
+  {
+   "path": "server/world-gold-result.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "M",
+   "bytes": 7713,
+   "sha256": "c80d08d44955751fd9b083d86736c0954d3bfd8b946ab52a3b56b1f46d20e3c1",
+   "blob": "5fb8a4bd195fd07df34480c7d715ecd0aaee43f9"
+  },
+  {
+   "path": "server/world-gold.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "M",
+   "bytes": 40084,
+   "sha256": "99b74f43fe64663ada936e2c543d7f9f33fdcedf1ba28d760a135bf7a67664f3",
+   "masked": true
+  },
+  {
+   "path": "src/shared/goldClaims.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 1378,
+   "sha256": "11617faff7e1ddc7c7dbc9c12eddf1d64a592c666e9ad26cf10b36b8ad58feab",
+   "blob": "ada0fec37c1d046729a5090039e62b336561f1bc"
+  },
+  {
+   "path": "src/world/WorldApp.tsx",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "M",
+   "bytes": 101803,
+   "sha256": "57444658e2fe17be698d4b982debed71e38616288f20ab469484f3322aba23e0",
+   "blob": "254f4ce5f21d218da131b86d33e7c6fd4ef00639"
+  },
+  {
+   "path": "src/world/goldClaimsClient.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 3781,
+   "sha256": "89e26802406b90417ec126c0f6b98397733ddc0a815d8787bd3831a7da37f10c",
+   "blob": "5147f8c2f8c215b00f1ea9bc6fe3efbb193db2a9"
+  },
+  {
+   "path": "tests/gold-claims-mint.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 16061,
+   "sha256": "c7d8ed6c5b744907c9fc615f14ddc27226d3e55a48e6fe97f72e235f75c4558d",
+   "blob": "b0bf43b6a194547b29881417a7b906e2453c679f"
+  },
+  {
+   "path": "tests/presence.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "M",
+   "bytes": 21334,
+   "sha256": "be2c2642fed57c7f740a930da58a26191ec25233776d2eb8c49cb2b79dd93bca",
+   "blob": "c07209c1520686747037c5bb12d3c91b041c1636"
+  },
+  {
+   "path": "tests/worker.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "M",
+   "bytes": 28044,
+   "sha256": "b9f059cb37ad3696c3ffb20129321bf012d28b963f38679f92a794a0cb13308b",
+   "blob": "0d0dafe53822f6437e8e4cde2c7860ac6873e54d"
+  },
+  {
+   "path": "worker/cloudflare-workers.d.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 428,
+   "sha256": "3413c50c42018bba1a5981b93daffe134d9d8460aef8cc3ace696d5e39d6945d",
+   "blob": "20212b861e1f3b46264860c43bacbafee9a59383"
+  },
+  {
+   "path": "worker/entrypoint-node.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 472,
+   "sha256": "57724da01ce738daabe0806992d063f0241bd045cb98e0b99c0fddf82e3729ba",
+   "blob": "f483a6b97e2a4de60a70f38408421d9cd0346d13"
+  },
+  {
+   "path": "worker/entrypoint-workerd.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "A",
+   "bytes": 160,
+   "sha256": "aa619abaafa693dac5c4f8473423bf140788f8ff3bcb982dc674245eaf968641",
+   "blob": "b63d32975e3b91c7e9e2af030ae5cc9d363d2a51"
+  },
+  {
+   "path": "worker/index.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "M",
+   "bytes": 1248,
+   "sha256": "071cb49a98d51aa4be701bffeb8359ab0d71d2e059f1a2d7897630a4e1eef2f1",
+   "blob": "ad8cd0280b6f8421b6716c9e28f607cbd1426770"
+  },
+  {
+   "path": "src/world/houseLooksClient.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 5731,
+   "sha256": "ffbd261444fb2aa0f1709aab8574fe269b30f2c9b43f7421012e76f32b713482",
+   "blob": "617fef6eb287be7afc6f3e1701c21c46145ab1c2"
+  },
+  {
+   "path": "src/world/playFlags.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2034,
+   "sha256": "c09f3236e8f19e60127c2a51265899cc0b02fa7a3a086af707844a03a432662d",
+   "blob": "784b9b5cf2851a1dcd974fb749669ab1107211d1"
+  },
+  {
+   "path": "migrations/0029_house_looks.sql",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 4858,
+   "sha256": "eafe45a1fba2d2a7dc11223026d38312e7ce653900cb4d2e8b4c06dedd67ddd4",
+   "blob": "7a95444f5c54ab421d7e2ee23abf15c9b6375d6e"
+  },
+  {
+   "path": "migrations/0030_clonex_pods.sql",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3936,
+   "sha256": "411acdbbd0f97501ac7fa0495de839a703a6f163d46d257c8ab2f786b8bbddd0",
+   "blob": "61060f0b5a28c02c591fedb7b7483dfe833ab224"
+  },
+  {
+   "path": "tests/house-looks.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 10306,
+   "sha256": "a848635897900cd0260ae794b011b1a9204d13d5a795957f67eea0247810466d",
+   "blob": "d37a640e18e57bc2a8791d61ed42b69a4e5e2b8d"
+  },
+  {
+   "path": "tests/house-looks-store.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 24968,
+   "sha256": "c7bceffe5a0df82149bd1527a5213bf68144815e02cab7091ca810c7ea543060",
+   "blob": "d14cbe4daa815d47ce198457b5c322b7a9fee3a4"
+  },
+  {
+   "path": "server/economy-session.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2337,
+   "sha256": "5b3826bd5b79358f786a34a7e2474804877e623debedfb8b3411dfe17f7c6d98",
+   "blob": "e46508a066388a3e8026a646ff44da36864b52e3"
+  },
+  {
+   "path": "server/economy-rpc.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 21152,
+   "sha256": "53becc8d5f6e2b29316f82d95cc88d9fc755dfeeb7ac8df82445b92a209756be",
+   "blob": "8a028d3cb7f0898244e70b6983aa0189ff1425c1"
+  },
+  {
+   "path": "server/d1.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 708,
+   "sha256": "67b345fe451e42a97f37ac9d44df27997914faea59275a3d3821b50a8f34f65e",
+   "blob": "f5ce6f6fee11d20f637612fee80ba7ab0c5c168d"
+  },
+  {
+   "path": "server/presence.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 6249,
+   "sha256": "61ea5ae25d38dd4572cc0d987fdc2746161dc77c7f8b23758c0f5745de0efe81",
+   "blob": "d6393818edea9a323fd12845b25574d2bdcfb850"
+  },
+  {
+   "path": "server/json-body.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 1569,
+   "sha256": "27b44db46fc7beeefed89ab8f998dae617967e8ed5fba628ad9981c02a1675d7",
+   "blob": "3c01dfd9b9dbeb7c1e121ec79dcb97bfa2bd0324"
+  },
+  {
+   "path": "server/house-looks.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 9588,
+   "sha256": "ec06343ad51ce16513a40af2740373a2cd65dfbe8de2adc164439bbbff3f6e18",
+   "blob": "85bb31515e8d1ae1a398268f0b1036f05d3a4b7a"
+  },
+  {
+   "path": "server/commons.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 7593,
+   "sha256": "dc94219dca7f72af30519a78b6c1babcacc800ad6441f97b56fbc72731bbb12b",
+   "blob": "15a6c9c6b97f3a30def0d787e91ffbf4184d16b7"
+  },
+  {
+   "path": "tests/json-body.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2484,
+   "sha256": "dfc1b80661578ade9c175348ce94ad500b99468f551042044e267e5e4750d438",
+   "blob": "58433295bdaf773b7632a4ae9466e93070b561ee"
+  },
+  {
+   "path": "tests/commons.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 9847,
+   "sha256": "4b0c612005c9d63742caae85177c8d6696f3a7e8bc284be8c8892bab7ebf846f",
+   "blob": "bce96a80c5248c56f199fbe8a5fd4a800982284c"
+  },
+  {
+   "path": "wrangler.jsonc",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 6990,
+   "sha256": "f11aa386b1190828e3095e915f6fcc6401a5bcffc41a4ab0144ede7568d920b5",
+   "masked": true
+  },
+  {
+   "path": "server/gateway.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 26405,
+   "sha256": "f48adf7bd91aeb30fdfd2f9e76f2b967022dd998d80c851581e31512b7cd98d9",
+   "blob": "357754c5667c9d4f7ef0d0d591b11dcd79ce90ae"
+  },
+  {
+   "path": "migrations/0014_world_gold_integration.sql",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 8653,
+   "sha256": "d53d121ed6a919a2e5399f8d42a3d7121bdf5530701abd92d53f83801f7c6a7b",
+   "blob": "5368ca19a8eff119b168295779d21badb61f98ac"
+  },
+  {
+   "path": "tests/d1-sqlite.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2227,
+   "sha256": "af44b084062d7180749e62c8603231ae9f50d7b25c8fcc0d73b185b9cf57bce6",
+   "blob": "604fa5318f82ad42de5fccdbfb282a55a65f1357"
+  },
+  {
+   "path": "src/shared/clonePods.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 1499,
+   "sha256": "cd535fecf9c92278464fb3dad28bc9764257d1f06c2cece527c4eafb36efe984",
+   "blob": "c0e8c53d99186aaeba8550c54e0346895672240f"
+  },
+  {
+   "path": "src/shared/houseLooks.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3005,
+   "sha256": "2af82d2309119b0cc7cbbd36eb391cb242933bca5484705e247fc9665a02ee2c",
+   "blob": "6a0e0bee207cf467cae39f076e175071b2ecfe24"
+  },
+  {
+   "path": "src/world/HouseLooks.tsx",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 5815,
+   "sha256": "d173b322a394aedec65884485552726aaab61645365f18cf3396be9544fae686",
+   "blob": "dfd206e38d4fc45469b8694f1e932de6e6ccd5de"
+  },
+  {
+   "path": "server/squeek-ownership.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 1763,
+   "sha256": "c7f371aa24fd5861158156877eb36469ec50d799428231921e3cdc77ec4a233b",
+   "blob": "9414df976ac9a04d23e751325ced449f73789ebd"
+  },
+  {
+   "path": "server/staking-ledger.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 6115,
+   "sha256": "b8f92ae51ffdba34e2204cabe665e2123c3bfc0ebdd5e815c1612c353c5e965f",
+   "blob": "57fb98e5705960c1002f5f12e006a99da056f373"
+  },
+  {
+   "path": "server/chronicle.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 13802,
+   "sha256": "20979d877970e99c9d61cc7e1763e5d8034a843fdfff69292b32ca86c76c9514",
+   "blob": "6081fee789ace93c0ee5cbc2dd86ab9535139753"
+  },
+  {
+   "path": "src/shared/commons.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 1504,
+   "sha256": "5a96e3144d81ae9a7e0896b4aae0d8924ed0c0f4a3a09aacafded5c45151edf4",
+   "blob": "986baa84beed9985b2250ec5241559d2cc36043a"
+  },
+  {
+   "path": "server/auth.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 75133,
+   "sha256": "d674e6248b9d81faa9b5e455a97e0d7a69fdcd812696f6bf4a416899c717a4dd",
+   "blob": "676ab7451a82da917376c754c6e66f4a0e89d955"
+  },
+  {
+   "path": "server/ownership.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 34295,
+   "sha256": "30b8447d4599f4a1db8e8e149a284a253b67d62094befcd10e0df3b095644c72",
+   "blob": "ddc9deebec35cb317ecfdb4c2fbddf3b923ee0e1"
+  },
+  {
+   "path": "server/world-api.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 5818,
+   "sha256": "eb982d751564c6946a20f7a0c434a634ad60501baf3f190fd2a2e82fbca79669",
+   "blob": "f22d87875f886b7f4500d9ce5aaab9fa4ccbf146"
+  },
+  {
+   "path": "src/world/houseSize.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 547,
+   "sha256": "86911f567f77cf9a01ce75147af7541bf016610f41251e155154547dfebb8aa8",
+   "blob": "f1315d1d313d9163379677913a4b8d078c5f7444"
+  },
+  {
+   "path": "tests/aimarket-delivery.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 6154,
+   "sha256": "ca32e977b884d95a3c9512567d68e3ed789e6916909491d96ff21daa411d52aa",
+   "blob": "50ae3937c30b56937c00b8e331948c3e278573d0"
+  },
+  {
+   "path": "tests/celestao-checkout.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 18088,
+   "sha256": "bb1fad9c51510fe808d0c4287a95392f0c5b031052af6f7360ecc32fe852439b",
+   "blob": "74754c976e2cabc2929499d5b108341bc3152524"
+  },
+  {
+   "path": "tests/celestao-home-prices.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 7973,
+   "sha256": "b49ef81fe49f9507b6877efdcfbe69d5c21e88487b4fb2f4c4d6027bd57ae219",
+   "blob": "f2ab01b88a6ee37eeb7971d36fa6199f75380ee5"
+  },
+  {
+   "path": "tests/worker-fetch-redirect.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 720,
+   "sha256": "0555df111d35e92a10f32a75d9c6d0b7dcec475faf19782963c31138102ab8a3",
+   "blob": "0ea9008c9dd1faee9aa8dbdc3c2115ec370805ce"
+  },
+  {
+   "path": "security/wallet-lock.json",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 11093,
+   "sha256": "9c236d4a76e42f3c6c839264410e6b16a116ee13789cc58ea52768214ca15838",
+   "blob": "e3b48068de7c8156c5dd8d8490321b8dc2c78155"
+  },
+  {
+   "path": "server/aimarket-delivery.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 5719,
+   "sha256": "19d2997fb96188df4a16b6280924f529f2a88380526dbf7341964ce555530750",
+   "blob": "26d78edc0013d3b49d66856b7721560fac787024"
+  },
+  {
+   "path": "server/celestao-delivery.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3446,
+   "sha256": "ecee31f3715b843308d5ecce581e4748bcb8f3f2feed094421efbc72286f30a8",
+   "blob": "bc1466ed67abea3b62736fd674e6122737e3a9a9"
+  },
+  {
+   "path": "tests/world-library-cover.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 12866,
+   "sha256": "06bc2f6b643587f908fb9c84ab029b57761709773c97314e462ffd7769f67559",
+   "blob": "79aff6e73d2b3434669b8857589a495337fcb081"
+  },
+  {
+   "path": "server/squeek-store.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 26277,
+   "sha256": "cad8a7baefaadd686582167d6bea47b09c263f7f59fab8b195b61b228125e5f6",
+   "blob": "274b1de3177e7ec4fc3932143eb53795b9b96c41"
+  },
+  {
+   "path": "tests/squeek-store.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 31375,
+   "sha256": "cc1025f8cc315d831825e1c560a922a7ed313ea47ed776b1a0f78778ea43cb1b",
+   "blob": "0407e5a0040c0aadabf535ec9f6cd926073d2559"
+  },
+  {
+   "path": "src/world/SqueekCheckout.tsx",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 9153,
+   "sha256": "65a7b739a7cdf41865338db3a00e1d8b2b5566f87ee23a22189fbc412909de16",
+   "blob": "bfbe50e48129db916a2ffc7904e38c748b0b98d9"
+  },
+  {
+   "path": "src/world/SqueekConnect.tsx",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 4337,
+   "sha256": "1e1f4886cc617c671b151a698d74d26c70740559fcff077a52b9c6cc34e963ac",
+   "blob": "5fb01aafae55a6d86bacab8117adcdfa0a99ec19"
+  },
+  {
+   "path": "src/world/WorldGoldPanel.tsx",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 32433,
+   "sha256": "c3d8416491209cd4e902a60803daeaa82139473dbbb9ea34bba63f193d691f79",
+   "blob": "9ee7a01203f1dccceb34dfaf0de961d4e583a93e"
+  },
+  {
+   "path": "src/world/goldPurchaseRules.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 7182,
+   "sha256": "4e092ec63995889ec6093bfc1d1a0b198bb6cdb6dfe608fcb9e9b9bd5f6a4907",
+   "blob": "3369ac24eea341da6b7c076a6844ea621afc4a84"
+  },
+  {
+   "path": "migrations/0025_squeek_store.sql",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3706,
+   "sha256": "50d680426040a9b1de7a28d5154ce38a7bfecd826d3d7218dc8d967ab8d26461",
+   "blob": "849823b74dcb46a418a5420ff0b1e9157e1b81ae"
+  },
+  {
+   "path": "server/economy-ledger.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 41631,
+   "sha256": "8a031f2ef2682fa1857adf4bce82d4b83a7c7ed4aa3a8093e73ad47ab54f0337",
+   "blob": "2ecce1dad031bab8ba12e914940947e167f6e2fb"
+  },
+  {
+   "path": "src/main.tsx",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2949,
+   "sha256": "73dadf109c6e14b7950caf09c3c1a8868d57b904da30c2a01671030ff8a1ee9d",
+   "blob": "7c377f30d58b7ec9c15a4143c7a68774732d47d8"
+  },
+  {
+   "path": "src/shared/squeekCatalog.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2415,
+   "sha256": "f60619fe403b61fd1166a5b68243974c967134f987fb08310cd759ecdc03a533",
+   "blob": "708c167eac694e993de6e0f76e9289c69c9f24fb"
+  },
+  {
+   "path": "src/world/GoldGuide.tsx",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3442,
+   "sha256": "22ccf3816a9943198fc9d8fe96646ee7a9ced502e787e8903608dbb834815982",
+   "blob": "4f15abaafa1182a69f65aabf5a4647c39209dceb"
+  },
+  {
+   "path": "src/world/celestaoGateway.css",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 1751,
+   "sha256": "2b8a2f705a795fa1e77c6ba5e9b18a02c9c2fe8ebd26dd18a75541980e2bb816",
+   "blob": "710e38447982d2400fc58ea16f64569fb54b985c"
+  },
+  {
+   "path": "src/world/goldGrantRules.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 5134,
+   "sha256": "cb138e0d5796e30690fa73a1777689a16a7307ecc5ea7d0edf295110e3cf214f",
+   "blob": "85b9d7236f405161977664fa408c0bc1aca35a9f"
+  },
+  {
+   "path": "src/world/squeekCheckoutClient.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 4000,
+   "sha256": "242c3453c7f47102d537d5a4695ef7ea38b6021781a59bb95ffdb5af51653bb6",
+   "blob": "16a86b96f7ffe9523c473cc08c51288bb5ad4468"
+  },
+  {
+   "path": "src/world/squeekEntry.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2269,
+   "sha256": "524c534daa904b224664fa3ebe6598fe01f500f09b12b57a3587144ef26a2d18",
+   "blob": "034486f59f890952dd560223129aecf77492bbbf"
+  },
+  {
+   "path": "tests/celestao-checkout-client.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3242,
+   "sha256": "53285bc093e025118ee5caf879f2f0b66474f5035103fffe0a4c8028cc7791dc",
+   "blob": "f40be35d84db8fe315b47a0ce1c0869095238af9"
+  },
+  {
+   "path": "tests/world-gold-grants.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 39539,
+   "sha256": "25ab445587de78b4a41c3b3530fdd763330ee6da3bd8962834e029b77cfda4e5",
+   "masked": true
+  },
+  {
+   "path": "server/celestao-checkout.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 8579,
+   "sha256": "114dd595481d6fec8da7d2b24c8616ddcb9c3a84959a4c9e76093ea02c326d92",
+   "blob": "432fac54c2bf3c7b732d823a5b0b46506492816a"
+  },
+  {
+   "path": "server/world-gold-api.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 11705,
+   "sha256": "763e706bbbf9042ad20b34bae6dbeea56a22eaea2718083836107eb23b1812e3",
+   "blob": "8deb656923e06765892ae025665369df149e0655"
+  },
+  {
+   "path": "src/shared/goldGrants.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 1387,
+   "sha256": "de6144ee3acd49c92ea1daee3a8336611fbaac42b406c28b4df5aee166bd3a03",
+   "blob": "de0bda08f67988ebfa435a2b74b91fd13589fede"
+  },
+  {
+   "path": "src/world/CelestaoCheckout.tsx",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 8235,
+   "sha256": "271741f55e76243ec8964f1f66af1a51c4030b84c92792f5f734710ac034150d",
+   "blob": "fafc481d13da5b458eb0aeb97754fa39d8543586"
+  },
+  {
+   "path": "src/world/economyWallet.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 38034,
+   "sha256": "aa201e2692aa293aa3047dae5822e2de69d3eef09189bde83b78bd77fff977b8",
+   "blob": "179472966ae64b834ec3c7bea15ffcbc9829720c"
+  },
+  {
+   "path": "src/world/worldGoldClient.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 4166,
+   "sha256": "8fa63f0b4f695af8924a23a48dbef143831c178f2839c92e291fa33c3a038da6",
+   "blob": "59912b8485ffea6d9c3c1164398feab1caf1ce9b"
+  },
+  {
+   "path": "tests/celestao-lapse-page.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 727,
+   "sha256": "2e662342b90b94e9b3d1e7e633c3bc96c3a4edc46a75eda3bf42db03328dcd4e",
+   "blob": "7f8d564d6984b7e8e3e006a1bb5868af03323662"
+  },
+  {
+   "path": "tests/celestao-location.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 679,
+   "sha256": "62582b6471488ac4cd55ee210a45104f0cc6ed680428d4ce4f60af89cff0daa7",
+   "blob": "74a2001d58603687e8b1860308dab118ce3aa5fc"
+  },
+  {
+   "path": "tests/celestao-retention.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 991,
+   "sha256": "1ee94c3aa2cae2c0286dfcc77be1d06f5a97305beb561b7ab666ad83fa89de04",
+   "blob": "170db2e60698beb9692eb91d20c5ffb460efdeef"
+  },
+  {
+   "path": "tests/economy-client.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 40392,
+   "sha256": "11beb28b90041ad7d5793c53349f59ee047933e97a01e21535f8b6a1b96c2b8c",
+   "blob": "627f61c7df944cca81faf8103fc48a4a8d1b828a"
+  },
+  {
+   "path": "tests/world-gold-grants-ui.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2896,
+   "sha256": "e5baea46b333824193fbe50724cbe8f1d77dba79b38013383bb1681936391f36",
+   "blob": "e8dc4f348d972a0df65a3402947438303e9b9bb5"
+  },
+  {
+   "path": "docs/world-gold-audit6-remediation.md",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 13080,
+   "sha256": "cf5383278f367fe2907c69704d7821f634403eda3563530878736e21df63025e",
+   "blob": "f6895c0625589fd9bdf38b07f85d7e8d6c356908"
+  },
+  {
+   "path": "migrations/0023_celestao_annual_ziwei.sql",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2338,
+   "sha256": "fb8a4fc3dcfc7232a30528fbd7c45e02e1b192b3c568c96a8f9b06b654433409",
+   "blob": "283130906eb488d9f3db986671636d4e8e26ebac"
+  },
+  {
+   "path": "migrations/0024_world_gold_grants.sql",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3322,
+   "sha256": "73d730c32c36ef5cbb790c77ec077473c98e1905fb992f2f5b35dd17b84030f8",
+   "masked": true
+  },
+  {
+   "path": "server/celestao-auth.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 11325,
+   "sha256": "f45a6aed7af37d4ca7381128178a408c3e0a8560fcb0900fff2c137841fc49c4",
+   "blob": "766526f175581dac4b29ffbb22570d50fcb8d176"
+  },
+  {
+   "path": "src/shared/fortunePricing.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 1652,
+   "sha256": "15db0c6464debda009ae6cf0fd9fbae76b9c847dab06141736ed6e443b11f05a",
+   "blob": "0e8d62aa06c6353552c7c355ab48fc5ad19d5ab6"
+  },
+  {
+   "path": "tests/bridge-budget.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2033,
+   "sha256": "a5da141cb8a65bd669919518af2fbce80e182a40dc5a4a5b1a86de4b36a82878",
+   "blob": "57c3c405c9447e7894e63814582bed50c7f0c956"
+  },
+  {
+   "path": "tests/celestao-auth.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 9504,
+   "sha256": "657f36065240d0f392bd80db912e827be65e19f16fe6a776e4d9fdf92bef143d",
+   "blob": "a26f5714595afca2a12407a2da1262178bb0386e"
+  },
+  {
+   "path": "tests/celestao-release.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 4865,
+   "sha256": "e9ddf98c96fe1a125b14f3ed430bb27ab0bda2bda4b109a529892a64048ec815",
+   "blob": "73609b32ca549f3007d765b41b97fb93b13fc620"
+  },
+  {
+   "path": "tests/fortune-pricing.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2418,
+   "sha256": "3cf603192c2c2cae07b6531bca0f6bc0c9abb06b6599db5ebce149ef7ecc25af",
+   "blob": "7f374e2210a123e29628022a3ce671c569b5b74f"
+  },
+  {
+   "path": "tests/world-gold-grants-recovery.test.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3328,
+   "sha256": "fca5a311d9a3619489372a6543fdb394522168fa39cd36609e964fd127223e11",
+   "masked": true
+  },
+  {
+   "path": "server/world-gold-delivery.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3812,
+   "sha256": "ce741691ab8fdfc0402ed8f9e7634488d442fbc11be6c6a891b664c8fa078e09",
+   "blob": "867853f82908c48d108e65ca49b76ad8ef1996b0"
+  },
+  {
+   "path": "server/celestao-protocol.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 2440,
+   "sha256": "350e7744bcfc1e9440c9469722cded974fc4a9d8d64b9ab1eb0836d159f297d5",
+   "blob": "df9c4c67358fb7e6d14fcdc96deef5e15699e314"
+  },
+  {
+   "path": "server/world-gold-fast.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 14452,
+   "sha256": "d0da654bb0fdd0aaae5d10fcae21476dedcc7cfd2023a385123f8bdd4d300a3b",
+   "blob": "7db61d2b2f12df820bd085f24d0fe2b5b654dccd"
+  },
+  {
+   "path": "server/world-gold-schema.ts",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 10928,
+   "sha256": "fb22864a7e7f23885f33a336d63084e7c939b1694498dc356f8d9933f6ddfebb",
+   "blob": "ca377450b00a300509fda36c8a8bb3702c2f5000"
+  },
+  {
+   "path": "migrations/0015_world_gold_audit_hardening.sql",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 5034,
+   "sha256": "e801cb9cdb212b0567d8514ddecb79b3c9c6cd6c2c2755fac4447352d03038e5",
+   "blob": "f38845244cb8f35fe01ef1937edc45f4ebd5613d"
+  },
+  {
+   "path": "migrations/0021_world_gold_fast_credit.sql",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 9118,
+   "sha256": "f619dd23adc964bb1f49f7c82d0508d51e6e81fb24eb381e551bc23bac4e2240",
+   "blob": "396260e1226c7042702dfcb7e6b97c167ea67020"
+  },
+  {
+   "path": "tests/world-gold-audit5-fixture.mjs",
+   "role": "context",
+   "sinceSubmission38": "unchanged",
+   "againstLive": "unchanged",
+   "bytes": 3428,
+   "sha256": "8ced5901213ef5fa062804564d7f5f2392cd207614a637e30b5a7889f5c2442c",
+   "blob": "56bb268d62392331c38182dadca51f2822a5edab"
+  }
+ ]
+}
