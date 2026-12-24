@@ -1,0 +1,39 @@
+World source 0b6ddab58697467dc5816da4c0e6052839fe6d74
+Full suite on these exact file contents:
+ℹ tests 4373
+ℹ pass 4367
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 5
+ℹ todo 0
+The one failure is expected: "the locked wallet files match the audited version". It names server/economy-recovery.ts and
+server/world-gold.ts. Their recorded hashes were NOT updated; that waits for this review.
+tsc --noEmit: 0 errors. vite build: ok. wrangler deploy --dry-run: ok.
+
+Removal checks: one new guard taken out at a time; the number is how many tests of the related files then fail.
+none removed: 104 tests, 0 fail
+F1 claim: a contract wallet is refused before anything is read: 1 fail
+F1 claim: the same rule inside the batch: 1 fail
+F2 SQL: a used NFT is refused before REPLACE can remove it: 2 fail
+F2 SQL: an existing entry id is refused: 1 fail
+F2 SQL: no programme can be added or replaced: 1 fail
+F2 SQL: the claims table has no rowid: 1 fail
+F2 the routes need the new trigger: 1 fail
+F3 recovery: the first statement of page comparisons: 1 fail
+F3 recovery: the last statement of page comparisons: 1 fail
+F3 recovery: at most 40 pages a statement: 1 fail
+F4 ships: the longer bound: 1 fail
+F4 ships: each registry is asked by itself: 2 fail
+F4 ships: the bound itself: 2 fail
+F4 cabin: a ship not found in half an answer is not "not held": 1 fail
+F4 status: the same: 1 fail
+F5 claim: a shared budget of its own: 2 fail
+F6 reader: receipt not above the finalized block: 1 fail
+restored: 104 tests, 0 fail
+The recovery on a real D1 engine (workerd through wrangler's getPlatformProxy; local, throwaway, no remote):
+Submission37 code, 3,000 claimers: plan "ready", apply FAILS: "Expression tree is too large (maximum depth 100)". Nothing written.
+  So on D1 itself the old limit was below the 3,456 claimers of finding 3.
+This code, 5,052 claimers (every NFT of both programmes, each by its own wallet): 118 pages, 12 statements, applied, 1 receipt.
+This code, same ledger, one row changed between plan and batch: refused by the CHECK of economy_recoveries, 0 receipts.
+
+Delegation lookup, 4,400 rights-limited v2 delegations (1,972,098 characters): read and decoded in 100 to 150 ms on a PC.
