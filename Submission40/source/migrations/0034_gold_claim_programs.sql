@@ -1,0 +1,18 @@
+-- GOLD for NFT holders, more programmes (owner decision 2026-12-27; src/shared/goldClaims.ts):
+--   clonex        every other CloneX                               500 GOLD a CloneX
+--   azuki-spirit  an Azuki whose Type is Spirit                  2,000 GOLD an Azuki
+--   azuki-rare    an Azuki with a Special trait or a Golden one  1,000 GOLD an Azuki
+--   azuki         every other Azuki                                500 GOLD an Azuki
+-- 0031's two programmes, its tables and its rules stay as they are: an NFT counts once whichever programme pays for it,
+-- because world_gold_claim_tokens is keyed by the NFT. Which NFT belongs to which programme is fixed in the Worker
+-- (server/clonex-drip.ts, server/azuki-tiers.ts); how many each can ever pay for is fixed here.
+-- This migration credits nothing and opens nothing: the routes also need the Worker setting WORLD_GOLD_CLAIMS=enabled.
+-- 0031 closed the table to new programmes with this trigger; it is taken away for the four rows and put back unchanged.
+DROP TRIGGER world_gold_claim_programs_no_insert;
+-- With 0031: at most 4,000,000 + 3,052,000 + 8,356,000 + 194,000 + 857,000 + 4,523,000 = 20,982,000 GOLD, once.
+INSERT INTO world_gold_claim_programs(program,contract,gold,first_token,last_token,max_tokens) VALUES
+ ('clonex','0x49cf6f5d44e70224e2e23fdcdd2c053f30ada28b',500,1,19764,16712),
+ ('azuki-spirit','0xed5af388653567af2f388e6224dc7c4b3241c544',2000,0,9999,97),
+ ('azuki-rare','0xed5af388653567af2f388e6224dc7c4b3241c544',1000,0,9999,857),
+ ('azuki','0xed5af388653567af2f388e6224dc7c4b3241c544',500,0,9999,9046);
+CREATE TRIGGER world_gold_claim_programs_no_insert BEFORE INSERT ON world_gold_claim_programs BEGIN SELECT RAISE(ABORT,'IMMUTABLE_CLAIM_PROGRAM'); END;

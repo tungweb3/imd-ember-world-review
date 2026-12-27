@@ -1,0 +1,34 @@
+World source: live commit 3a3fa61 plus patch 1.
+Full suite, four shards added up: 4566 tests, 4560 pass, 5 skipped, 1 fail.
+The one failure is tests/clonex-cloud.test.mjs ("fetch failed" from its own local test server), which this change does not touch. Run alone
+three times it passed three times. After that run one test was added (an id outside the programmes); the claim, presence and wallet-lock tests
+were run again: 86 pass, 0 fail.
+tsc --noEmit: 0 errors. vite build: ok. Wallet lock: 70 files match.
+
+Removal checks: one guard taken out at a time; the number is how many tests of tests/gold-claims.test.mjs then fail.
+1  found tokens need not match balanceOf
+  0  a page that failed counts as empty  (the balance check above still refuses it)
+  4  the scan reads latest, not the block of the balances
+  4  an NFT is offered under every programme of its collection
+  1  ids outside the collection are kept
+  2  a CloneX delegation counts for Azuki
+  1  a one-token delegation of any contract counts
+  1  programmes in the database not compared with the code
+  1  an extra programme in the database passes
+  1  a wallet with no Azuki is scanned too
+  1  delegations read once for each collection
+  1  a word with unknown bits is read
+  2  a holder outside the list is read
+  1  ids out of order or repeated are read
+  2  a Spirit is not told apart
+ 32  an amount differs from the database
+
+Read-only on Ethereum mainnet, 2026-12-27, the claim handler with a public endpoint and five public holder wallets. What it found and what
+balanceOf says:
+Azuki 23 = 1 spirit + 7 rare + 15 others; 16 = 2 rare + 14 others; 3 = 3 others; CloneX 3 = 1 drip + 2 others; 111 = 35 drip + 76 others.
+
+One scan page of 2,500 ids: about 9.9 million gas for one holder. With 100 holders it passes 16.7 million gas (the cap of the endpoint's
+eth_estimateGas) and still answered as an eth_call in about 0.1 s; 100 real holders gave 386 tokens in one page (12 KB).
+
+Azuki traits: the metadata folder of the contract's tokenURI (IPFS QmZcH4YvBVVRJtdn4RdbaqgspFU8gH6P9vomDpBVpAL3u4) was downloaded whole, every
+block checked against its hash and walked from the root: 10,000 files. Spirit 97, Special 629, any Golden trait 313.
