@@ -1,8 +1,10 @@
 # IMD Ember World — selected-source review
 
-**Current: [Submission40](Submission40/README.md) — GOLD claims for every CloneX and for Azuki in three tiers (World `3a3fa61` plus one patch, not deployed).**
+**Current: [Submission41](Submission41/README.md) — fixes for the five findings of audit 42b22f94 on the GOLD claims (World `b59d4e0` plus one patch, not deployed).**
 
-Read [Submission40/AUDIT_REQUEST.md](Submission40/AUDIT_REQUEST.md) first.
+Read [Submission41/AUDIT_REQUEST.md](Submission41/AUDIT_REQUEST.md) first.
+
+**Previous: [Submission40](Submission40/README.md) — GOLD claims for every CloneX and for Azuki in three tiers (World `3a3fa61` plus one patch, not deployed).**
 
 **Previous: [Submission39](Submission39/README.md) — fixes for the six findings of audit 938cc3d8: GOLD claims and delegated wallets for the CloneX ships (World `1f9ce51`, not deployed).**
 

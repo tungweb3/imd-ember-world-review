@@ -1,0 +1,1100 @@
+diff --git a/migrations/0034_gold_claim_programs.sql b/migrations/0034_gold_claim_programs.sql
+new file mode 100644
+index 0000000..5490817
+--- /dev/null
++++ b/migrations/0034_gold_claim_programs.sql
+@@ -0,0 +1,27 @@
++-- GOLD for NFT holders, more programmes (owner decision 2026-12-27; src/shared/goldClaims.ts):
++--   clonex        every other CloneX                               500 GOLD a CloneX
++--   azuki-spirit  an Azuki whose Type is Spirit                  2,000 GOLD an Azuki
++--   azuki-rare    an Azuki with a Special trait or a Golden one  1,000 GOLD an Azuki
++--   azuki         every other Azuki                                500 GOLD an Azuki
++-- 0031's two programmes, its tables and its rules stay as they are: an NFT counts once whichever programme pays for it,
++-- because world_gold_claim_tokens is keyed by the NFT. Which NFT belongs to which programme is fixed in the Worker
++-- (server/clonex-drip.ts, server/azuki-tiers.ts); how many each can ever pay for is fixed here.
++-- This migration credits nothing and opens nothing: the routes also need the Worker setting WORLD_GOLD_CLAIMS=enabled.
++-- 0031 closed the table to new programmes with the trigger world_gold_claim_programs_no_insert. It is taken away for the four
++-- rows and put back unchanged. Until then a second trigger lets these four in, once each, and nothing else, so the table is
++-- never open, and every statement can be repeated: applied twice, or stopped after any statement and applied again, the
++-- file ends in the same state (Swarm 42b22f94, finding 2).
++CREATE TRIGGER IF NOT EXISTS world_gold_claim_programs_0034 BEFORE INSERT ON world_gold_claim_programs
++ WHEN NEW.program NOT IN ('clonex','azuki-spirit','azuki-rare','azuki') OR EXISTS(SELECT 1 FROM world_gold_claim_programs WHERE program=NEW.program)
++BEGIN SELECT RAISE(ABORT,'IMMUTABLE_CLAIM_PROGRAM'); END;
++DROP TRIGGER IF EXISTS world_gold_claim_programs_no_insert;
++-- With 0031: at most 4,000,000 + 3,052,000 + 8,356,000 + 194,000 + 857,000 + 4,523,000 = 20,982,000 GOLD, once.
++INSERT INTO world_gold_claim_programs(program,contract,gold,first_token,last_token,max_tokens)
++ SELECT v.column1,v.column2,v.column3,v.column4,v.column5,v.column6 FROM (VALUES
++ ('clonex','0x49cf6f5d44e70224e2e23fdcdd2c053f30ada28b',500,1,19764,16712),
++ ('azuki-spirit','0xed5af388653567af2f388e6224dc7c4b3241c544',2000,0,9999,97),
++ ('azuki-rare','0xed5af388653567af2f388e6224dc7c4b3241c544',1000,0,9999,857),
++ ('azuki','0xed5af388653567af2f388e6224dc7c4b3241c544',500,0,9999,9046)) v
++ WHERE NOT EXISTS(SELECT 1 FROM world_gold_claim_programs p WHERE p.program=v.column1);
++CREATE TRIGGER IF NOT EXISTS world_gold_claim_programs_no_insert BEFORE INSERT ON world_gold_claim_programs BEGIN SELECT RAISE(ABORT,'IMMUTABLE_CLAIM_PROGRAM'); END;
++DROP TRIGGER IF EXISTS world_gold_claim_programs_0034;
+diff --git a/server/azuki-tiers.ts b/server/azuki-tiers.ts
+new file mode 100644
+index 0000000..85975b4
+--- /dev/null
++++ b/server/azuki-tiers.ts
+@@ -0,0 +1,63 @@
++// Which GOLD programme each Azuki belongs to (owner decision 2026-12-27), by token id. The highest it qualifies for:
++//   azuki-spirit  Type = "Spirit" (97)
++//   azuki-rare    a Special trait, any of the nine kinds, or any trait whose value starts with "Golden " (Offhand, Clothing or Neck) (857)
++//   azuki         every other one (9,046)
++// Read on 2026-12-27 from the metadata file of every token 0-9999: IPFS folder
++// QmZcH4YvBVVRJtdn4RdbaqgspFU8gH6P9vomDpBVpAL3u4, where the contract's tokenURI pointed that day, every block checked
++// against its hash. OpenSea shows the same numbers for Spirit (97) and Special (629).
++// The lists are fixed on purpose: a trait that others can edit must not decide who receives GOLD.
++// tests/gold-claims.test.mjs pins their counts and hashes.
++export const AZUKI_SPIRIT_IDS:readonly number[]=Object.freeze([
++  308,344,658,753,837,1221,1334,1582,1667,1727,1747,1836,2014,2059,2145,2174,2194,2239,2311,2318,
++  2794,2863,2888,2904,2967,3140,3153,3183,3259,3266,3309,3338,3374,3491,3535,3567,3602,3946,4275,4357,
++  4363,4427,4588,4666,4787,4841,4849,4864,4914,4978,5070,5172,5558,5589,5787,5869,5889,6060,6088,6168,
++  6380,6451,6457,6525,6536,6624,6649,6737,6872,6976,7156,7175,7242,7257,7301,7361,7666,7749,7754,7994,
++  8009,8184,8227,8235,8569,8865,9143,9224,9236,9290,9446,9531,9584,9605,9608,9759,9914,
++]);
++export const AZUKI_RARE_IDS:readonly number[]=Object.freeze([
++  11,40,87,120,121,131,232,239,246,250,267,272,286,296,298,299,305,329,343,357,
++  358,367,385,414,421,436,437,440,447,452,464,472,489,518,520,527,532,560,561,571,
++  598,606,607,608,615,619,639,641,649,681,682,683,701,702,717,723,727,731,743,746,
++  748,755,777,780,786,806,829,834,847,857,877,897,907,908,909,930,945,963,984,991,
++  1024,1029,1046,1072,1073,1074,1102,1105,1108,1116,1121,1127,1134,1147,1148,1155,1189,1191,1206,1214,
++  1222,1226,1235,1248,1256,1264,1273,1281,1366,1402,1409,1414,1424,1468,1471,1473,1498,1505,1506,1512,
++  1514,1523,1524,1543,1544,1549,1564,1578,1609,1611,1628,1634,1636,1637,1638,1670,1671,1682,1693,1695,
++  1698,1701,1712,1725,1733,1736,1761,1770,1781,1790,1810,1811,1824,1825,1826,1850,1869,1877,1886,1891,
++  1909,1927,1929,1938,1960,1998,2000,2015,2036,2043,2049,2061,2062,2071,2076,2099,2108,2142,2153,2155,
++  2160,2167,2168,2169,2170,2204,2205,2218,2245,2246,2247,2266,2275,2276,2284,2287,2292,2309,2319,2328,
++  2330,2337,2377,2378,2409,2422,2425,2429,2438,2440,2445,2451,2452,2458,2461,2485,2493,2513,2540,2548,
++  2554,2560,2575,2577,2581,2677,2682,2683,2704,2744,2747,2755,2757,2806,2812,2817,2821,2834,2842,2848,
++  2850,2851,2865,2869,2879,2882,2895,2899,2903,2910,2913,2914,2945,2951,2988,2991,3002,3017,3018,3033,
++  3034,3054,3057,3066,3082,3094,3101,3119,3156,3162,3163,3169,3180,3193,3194,3196,3211,3247,3269,3275,
++  3291,3296,3301,3302,3303,3306,3307,3328,3347,3350,3393,3399,3407,3408,3415,3417,3422,3424,3444,3455,
++  3464,3485,3512,3517,3530,3537,3543,3562,3570,3571,3591,3610,3615,3618,3628,3629,3636,3637,3655,3659,
++  3668,3670,3676,3688,3711,3756,3870,3874,3889,3894,3907,3916,3943,3945,3967,3997,4028,4039,4049,4061,
++  4081,4083,4085,4086,4090,4096,4104,4108,4138,4182,4184,4191,4194,4195,4198,4208,4232,4239,4240,4243,
++  4248,4268,4269,4299,4307,4322,4328,4343,4351,4360,4368,4383,4398,4408,4409,4412,4413,4424,4426,4433,
++  4435,4478,4480,4487,4497,4505,4506,4522,4552,4564,4569,4575,4582,4602,4614,4647,4649,4658,4662,4667,
++  4683,4684,4689,4690,4717,4748,4754,4757,4761,4763,4768,4781,4784,4791,4814,4822,4838,4840,4865,4879,
++  4885,4893,4898,4920,4925,4944,4965,4974,4992,5010,5024,5028,5074,5077,5080,5085,5093,5097,5119,5144,
++  5159,5167,5176,5192,5198,5200,5205,5208,5209,5218,5223,5227,5237,5241,5291,5312,5331,5350,5356,5367,
++  5371,5381,5410,5437,5447,5449,5455,5461,5466,5480,5487,5498,5511,5513,5522,5523,5525,5539,5541,5556,
++  5576,5593,5601,5604,5611,5627,5629,5641,5647,5649,5686,5693,5698,5701,5702,5704,5728,5739,5742,5743,
++  5744,5751,5753,5766,5806,5845,5852,5855,5906,5909,5912,5929,5930,5947,5952,5957,5969,5979,6016,6033,
++  6036,6045,6065,6070,6076,6090,6100,6102,6105,6118,6121,6137,6152,6182,6183,6186,6201,6203,6211,6247,
++  6254,6270,6282,6285,6292,6310,6314,6324,6341,6343,6346,6367,6370,6384,6393,6400,6408,6409,6475,6478,
++  6488,6498,6506,6523,6524,6531,6540,6548,6560,6579,6580,6581,6583,6590,6599,6606,6623,6654,6657,6692,
++  6697,6711,6723,6780,6795,6820,6827,6839,6855,6862,6918,6923,6926,6932,6937,6944,6954,6965,6969,6970,
++  6978,6986,6999,7014,7031,7032,7077,7088,7096,7098,7099,7115,7120,7125,7141,7203,7206,7238,7247,7249,
++  7258,7274,7297,7307,7310,7319,7338,7339,7340,7353,7381,7383,7386,7393,7416,7421,7424,7435,7453,7473,
++  7478,7483,7486,7488,7514,7526,7536,7551,7558,7573,7589,7627,7631,7643,7675,7682,7700,7707,7710,7719,
++  7727,7732,7740,7742,7743,7745,7755,7785,7799,7803,7813,7821,7842,7846,7872,7877,7885,7892,7899,7902,
++  7906,7913,7928,7936,7965,7973,7977,7982,7983,7990,8003,8014,8032,8048,8059,8085,8102,8106,8119,8141,
++  8142,8165,8166,8173,8177,8180,8195,8203,8208,8221,8233,8250,8257,8262,8272,8301,8316,8322,8334,8339,
++  8378,8380,8393,8395,8415,8416,8418,8428,8451,8452,8460,8464,8466,8473,8480,8518,8544,8559,8572,8583,
++  8585,8617,8633,8658,8664,8671,8686,8703,8720,8721,8732,8745,8759,8767,8769,8772,8778,8783,8812,8826,
++  8831,8846,8852,8853,8864,8868,8874,8888,8891,8894,8935,8944,8953,8966,8980,8982,8992,9034,9037,9048,
++  9075,9081,9108,9158,9185,9192,9211,9245,9274,9289,9291,9303,9307,9308,9333,9341,9346,9356,9362,9369,
++  9370,9376,9379,9384,9386,9388,9395,9400,9402,9404,9405,9418,9426,9472,9475,9483,9532,9540,9551,9558,
++  9560,9576,9604,9618,9623,9628,9675,9693,9705,9710,9711,9755,9768,9769,9785,9790,9795,9796,9797,9813,
++  9818,9822,9825,9841,9848,9854,9879,9882,9885,9906,9912,9942,9945,9958,9964,9971,9998,
++]);
++const SPIRIT:ReadonlySet<number>=new Set(AZUKI_SPIRIT_IDS),RARE:ReadonlySet<number>=new Set(AZUKI_RARE_IDS);
++export const azukiTier=(id:number):'azuki-spirit'|'azuki-rare'|'azuki'=>SPIRIT.has(id)?'azuki-spirit':RARE.has(id)?'azuki-rare':'azuki';
+diff --git a/server/gold-claims.ts b/server/gold-claims.ts
+index eeaeb53..c900241 100644
+--- a/server/gold-claims.ts
++++ b/server/gold-claims.ts
+@@ -1,4 +1,3 @@
+-import {decodeFunctionResult,encodeFunctionData,multicall3Abi} from 'viem';
+ import type {D1Database,D1PreparedStatement} from './d1.ts';
+ import type {EconomyConfig} from './economy-config.ts';
+ import {API_HEADERS,LimiterMissing} from './world-api.ts';
+@@ -9,103 +8,127 @@ import {worldGoldSchemaReady} from './world-gold-schema.ts';
+ import {MULTICALL3,OwnershipUnavailable,ownersOf,rpc,type ChainAccess,type HomeView} from './ownership.ts';
+ import {delegationsTo,type Delegation} from './clone-pods.ts';
+ import {isCloneXDrip} from './clonex-drip.ts';
++import {azukiTier} from './azuki-tiers.ts';
++import {HELD_SCAN_GAS,HELD_SCAN_PAGE,heldScanData,readHeldScan} from './held-scan.ts';
++import {CALL,aggregate3Data,aggregate3Results,type WordCall} from './multicall-words.ts';
+ import {GOLD_CLAIM_PROGRAMS,goldClaimProgram,type GoldClaimProgram,type GoldClaimView} from '../src/shared/goldClaims.ts';
+-// GOLD for NFT holders (owner decision 2026-12-24; src/shared/goldClaims.ts, migrations/0031).
++// GOLD for NFT holders (owner decisions 2026-12-24 and 2026-12-27; src/shared/goldClaims.ts, migrations/0031 and 0034).
+ // - The wallet is only ever the signed-in session's, and the GOLD goes to that wallet. The browser names a programme,
+ //   never an address or a token.
+ // - IMD: the seats the wallet holds that count by the house rule (server/ownership.ts: a registered agent, online now or
+ //   seen online under this owner within 24 h). A claim reads ownerOf again, so a seat sold a moment ago is not used.
+-// - CloneX: the wallet's own tokens, and those of vaults that delegated to it through delegate.xyz, listed on chain and
+-//   kept when they are on the fixed list of MURAKAMI DRIP tokens (server/clonex-drip.ts).
++// - CloneX and Azuki: the wallet's own tokens, and those of vaults that delegated to it through delegate.xyz, listed on
++//   chain. Each token belongs to one programme only, by fixed lists (server/clonex-drip.ts, server/azuki-tiers.ts).
++// - Azuki cannot be listed the way CloneX is (server/held-scan.ts): a wallet that holds some has them looked for, and what
++//   is found must be as many as balanceOf says, or nothing is known.
+ // - Each NFT counts once: world_gold_claim_tokens is keyed by the NFT. A claim is one D1 batch, so an NFT is marked used
+ //   and its GOLD credited together or not at all, and two claims at once cannot both have it.
+ // - Fail closed: no answer from the chain is "unavailable", never "holds nothing" and never a credit. Nothing is kept
+ //   between requests, so there is no old answer to claim from.
+ // - Only a wallet that signs with its own key (EOA, ECDSA). GOLD cannot be transferred and every route that spends it
+ //   refuses a contract wallet, so a claim there would use the NFT up for GOLD nobody can spend (audit 664aa0be, finding 1).
+-//   A Safe's CloneX is claimed by an ordinary wallet the Safe delegated to.
++//   A Safe's CloneX or Azuki is claimed by an ordinary wallet the Safe delegated to.
+ // - A request that reads the chain spends the wallet's own share (20 a minute) before one unit of a budget all wallets
+ //   share. Looking and claiming have separate shares and budgets, the seat index's included (`home`'s second argument, in
+ //   worker/app.ts), so looking cannot stop a claim (664aa0be and 938cc3d8, finding 5; cb007014, findings 6 and 10).
+ // Routes (worker/app.ts, only when WORLD_GOLD_CLAIMS is 'enabled'), signed-in wallets only, never cached:
+ //   GET  /api/world/gold-claims   what this wallet can claim, has already used, and cannot claim yet
+-//   POST /api/world/gold-claims   same origin, {program:"imd-agent"|"clonex-drip"}: credit what can be claimed now
++//   POST /api/world/gold-claims   same origin, {program: one id of GOLD_CLAIM_PROGRAMS}: credit what can be claimed now
+ export const GOLD_CLAIMS_PATH='/api/world/gold-claims',GOLD_CLAIMS_BUDGET='chain:gold-claims',GOLD_CLAIM_WRITE_BUDGET='chain:gold-claims-write';
+-/** CloneX read for one wallet, its vaults included (the largest holder had 470 on 2026-12-24), tokens listed in one
+- *  eth_call, and vaults looked at. Past a limit the answer says it is not complete; a claim still credits what it names. */
+-export const CLONES_MAX=1200,CLONES_PAGE=300,VAULTS_MAX=100;
++/** Tokens of one collection read for a wallet, and again for its vaults; tokens listed in one eth_call; and vaults looked at.
++ *  On 2026-12-27 the largest holders had 470 CloneX and 189 Azuki. Past a limit the answer says it is not complete; a claim
++ *  still credits what it names. The limits keep a whole look inside the Worker's CPU for a request (Swarm 42b22f94, finding 1). */
++export const CLONES_MAX=600,CLONES_PAGE=300,VAULTS_MAX=100;
+ type Hex=`0x${string}`;
+-type Call={target:Hex;allowFailure:boolean;callData:Hex};
+ /** What the chain says of one programme: usable tokens and who holds each, and the seats that do not count yet.
+  *  `unchecked`: a read failed or was refused, so an answer that names nothing to claim is "not checked" (cb007014, findings
+  *  6 and 8). A list cut at one of the limits above is not complete, but checking again would not change it. */
+ type Found={complete:boolean;unchecked?:boolean;tokens:Map<number,string>;waiting:{id:number;reason:'not-agent'|'offline-24h'|'not-seen'}[]};
+ export type GoldClaimsDeps={db?:D1Database;config:EconomyConfig|null;chain:ChainAccess;home:(wallet:string,claim:boolean)=>Promise<HomeView>;now?:()=>number;client?:string;
+   allow?:(scope:'home'|'code',key:string)=>Promise<boolean>};
+-const ENUMERABLE=[{type:'function',name:'balanceOf',stateMutability:'view',inputs:[{name:'owner',type:'address'}],outputs:[{name:'',type:'uint256'}]},
+-  {type:'function',name:'tokenOfOwnerByIndex',stateMutability:'view',inputs:[{name:'owner',type:'address'},{name:'index',type:'uint256'}],outputs:[{name:'',type:'uint256'}]},
+-  {type:'function',name:'ownerOf',stateMutability:'view',inputs:[{name:'tokenId',type:'uint256'}],outputs:[{name:'',type:'address'}]}] as const;
+-const BLOCK=[{type:'function',name:'getBlockNumber',stateMutability:'view',inputs:[],outputs:[{name:'blockNumber',type:'uint256'}]}] as const;
+-const IMD=GOLD_CLAIM_PROGRAMS[0],CLONEX=GOLD_CLAIM_PROGRAMS[1],CLONEX_CONTRACT=CLONEX.contract as Hex;
++/** A collection claimed by token: its ids, and the one programme each id belongs to. */
++type Collection={contract:Hex;first:number;last:number;scan:boolean;program:(id:number)=>GoldClaimProgram['id']};
++const CLONEX:Collection={contract:goldClaimProgram('clonex')!.contract as Hex,first:1,last:19764,scan:false,program:id=>isCloneXDrip(id)?'clonex-drip':'clonex'};
++const AZUKI:Collection={contract:goldClaimProgram('azuki')!.contract as Hex,first:0,last:9999,scan:true,program:azukiTier};
+ const reply=(status:number,body:unknown,extra:Record<string,string>={})=>new Response(JSON.stringify(body),{status,headers:{...API_HEADERS,'Cache-Control':'private, no-store',...extra}});
+ const fail=(status:number,error:string,extra:Record<string,string>={})=>reply(status,{error},extra);
+ const same=(a:string,b:string)=>a.toLowerCase()===b.toLowerCase();
+ 
+ /** One Multicall3 eth_call. Anything but one answer for each call is OwnershipUnavailable. */
+-async function many(chain:ChainAccess,calls:Call[],block:string){
+-  const {result,error}=await rpc(chain,'eth_call',[{to:MULTICALL3,data:encodeFunctionData({abi:multicall3Abi,functionName:'aggregate3',args:[calls]})},block]);
+-  if(error!==undefined||typeof result!=='string')throw new OwnershipUnavailable();
+-  let out:readonly {success:boolean;returnData:Hex}[];
+-  try{out=decodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',data:result as Hex});}catch{throw new OwnershipUnavailable();}
+-  if(out.length!==calls.length||out.some((r,i)=>!r.success&&!calls[i].allowFailure))throw new OwnershipUnavailable();
++async function many(chain:ChainAccess,calls:WordCall[],block:string){
++  const {result,error}=await rpc(chain,'eth_call',[{to:MULTICALL3,data:aggregate3Data(calls)},block]);
++  const out=error===undefined?aggregate3Results(result,calls.length):null;
++  if(!out||out.some((r,i)=>!r.success&&!calls[i].allowFailure))throw new OwnershipUnavailable();
+   return out;
+ }
+ const uint=(data:Hex)=>{if(!/^0x[0-9a-f]{64}$/i.test(data))throw new OwnershipUnavailable();return BigInt(data);};
+-/** Every CloneX the holders have, and each of `single` that its named holder still has, all at one block. */
+-async function clonesHeld(chain:ChainAccess,holders:string[],single:{holder:string;id:bigint}[]=[]):Promise<{complete:boolean;tokens:Map<number,string>}>{
++/** Every token of the collection the holders have, and each of `single` that its named holder still has, all at one block. */
++async function tokensHeld(chain:ChainAccess,nft:Collection,holders:string[],single:{holder:string;id:bigint}[]=[]):Promise<{complete:boolean;tokens:Map<number,string>}>{
+   const tokens=new Map<number,string>();if(!holders.length&&!single.length)return {complete:true,tokens};
+-  const at=(data:Hex,allowFailure=false):Call=>({target:CLONEX_CONTRACT,allowFailure,callData:data});
+-  const first=await many(chain,[{target:MULTICALL3,allowFailure:false,callData:encodeFunctionData({abi:BLOCK,functionName:'getBlockNumber'})},
+-    ...holders.map(h=>at(encodeFunctionData({abi:ENUMERABLE,functionName:'balanceOf',args:[h as Hex]}))),
+-    ...single.map(s=>at(encodeFunctionData({abi:ENUMERABLE,functionName:'ownerOf',args:[s.id]}),true))],'latest');
+-  const block='0x'+uint(first[0].returnData).toString(16),wanted:{holder:string;index:bigint}[]=[];let complete=true;
+-  holders.forEach((holder,i)=>{for(let n=uint(first[1+i].returnData),index=0n;index<n;index++){if(wanted.length>=CLONES_MAX){complete=false;break;}wanted.push({holder,index});}});
++  const at=(data:string,allowFailure=false):WordCall=>({target:nft.contract,allowFailure,data});
++  const first=await many(chain,[{target:MULTICALL3,allowFailure:false,data:CALL.blockNumber()},
++    ...holders.map(h=>at(CALL.balanceOf(h))),
++    ...single.map(s=>at(CALL.ownerOf(s.id),true))],'latest');
++  const block='0x'+uint(first[0].returnData).toString(16),held=holders.map((holder,i)=>({holder,count:uint(first[1+i].returnData)})).filter(h=>h.count>0n);
+   single.forEach((s,i)=>{const r=first[1+holders.length+i];
+     if(r.success&&r.returnData.length===66&&same('0x'+r.returnData.slice(26),s.holder))tokens.set(Number(s.id),s.holder);});
++  let complete=true;
++  if(nft.scan){for(const {id,holder} of await scanned(chain,nft,held,block)){if(tokens.size>=CLONES_MAX){complete=false;break;}tokens.set(id,holder);}return {complete,tokens};}
++  const wanted:{holder:string;index:bigint}[]=[];
++  for(const {holder,count} of held)for(let index=0n;index<count;index++){if(wanted.length>=CLONES_MAX){complete=false;break;}wanted.push({holder,index});}
+   for(let i=0;i<wanted.length;i+=CLONES_PAGE){
+     const page=wanted.slice(i,i+CLONES_PAGE);
+-    const out=await many(chain,page.map(w=>at(encodeFunctionData({abi:ENUMERABLE,functionName:'tokenOfOwnerByIndex',args:[w.holder as Hex,w.index]}))),block);
++    const out=await many(chain,page.map(w=>at(CALL.tokenOfOwnerByIndex(w.holder,w.index))),block);
+     out.forEach((r,k)=>tokens.set(Number(uint(r.returnData)),page[k].holder));
+   }
+   return {complete,tokens};
+ }
+-/** The CloneX that vaults lend this wallet: a vault that delegated to it (its whole wallet, the CloneX contract, or that
+- *  one token) and holds the CloneX now. The registries list only delegations in force; a v2 delegation limited to named
++/** The tokens of holders whose balances are known, found by asking every id's owner at the same block (server/held-scan.ts).
++ *  Each holder must be found with exactly the balance the contract gives, so a page that failed quietly is never "none". */
++async function scanned(chain:ChainAccess,nft:Collection,holders:{holder:string;count:bigint}[],block:string):Promise<{id:number;holder:string}[]>{
++  if(!holders.length)return [];
++  // The scan looks an owner up by halving the list, so it must be in order (all addresses here are lowercase, of one length).
++  const held=[...holders].sort((a,b)=>a.holder<b.holder?-1:1);
++  const pages:number[]=[];for(let id=nft.first;id<=nft.last;id+=HELD_SCAN_PAGE)pages.push(id);
++  const found=(await Promise.all(pages.map(async from=>{
++    const to=Math.min(from+HELD_SCAN_PAGE-1,nft.last),{result,error}=await rpc(chain,'eth_call',[{gas:HELD_SCAN_GAS,data:heldScanData(nft.contract,from,to,held.map(h=>h.holder as Hex))},block]);
++    const rows=error===undefined?readHeldScan(result,from,to,held.length):null;if(!rows)throw new OwnershipUnavailable();
++    return rows;
++  }))).flat();
++  const counts=held.map(()=>0n);for(const f of found)counts[f.holder]++;
++  if(held.some((h,i)=>counts[i]!==h.count))throw new OwnershipUnavailable();
++  return found.map(f=>({id:f.id,holder:held[f.holder].holder}));
++}
++/** The tokens that vaults lend this wallet: a vault that delegated to it (its whole wallet, the collection's contract, or
++ *  that one token) and holds the token now. The registries list only delegations in force; a v2 delegation limited to named
+  *  rights does not count. The same rules as the ships' (server/clone-pods.ts podsDelegated). */
+-async function clonesLent(chain:ChainAccess,wallet:string):Promise<{complete:boolean;unchecked:boolean;tokens:Map<number,string>}>{
++async function tokensLent(chain:ChainAccess,nft:Collection,wallet:string,lists:Lists):Promise<{complete:boolean;unchecked:boolean;tokens:Map<number,string>}>{
+   const vaults=new Set<string>(),single=new Map<string,{holder:string;id:bigint}>();
+   // One registry without a usable answer (filled by a third party, say) does not hide the other's vaults (938cc3d8, finding 6).
+-  const {v2,v1}=await delegationsTo(chain,wallet);
++  const {v2,v1}=await lists();
+   const lends=(vault:string,type:number,contract:string,id:bigint)=>{
+     const holder=vault.toLowerCase();if(holder===wallet)return;
+     // DelegationType in both registries: 1 the whole wallet, 2 one contract, 3 one ERC-721 token.
+-    if(type===1||type===2&&same(contract,CLONEX_CONTRACT))vaults.add(holder);
+-    else if(type===3&&same(contract,CLONEX_CONTRACT)&&id>=BigInt(CLONEX.firstToken)&&id<=BigInt(CLONEX.lastToken))single.set(holder+id,{holder,id});
++    if(type===1||type===2&&same(contract,nft.contract))vaults.add(holder);
++    else if(type===3&&same(contract,nft.contract)&&id>=BigInt(nft.first)&&id<=BigInt(nft.last))single.set(holder+id,{holder,id});
+   };
+   // In turn from the two registries: delegations sent in one must not push the other's vaults past the limits (cb007014, finding 9).
+-  const lists=[v2??[],v1??[]] as Delegation[][];
+-  for(let i=0;i<Math.max(lists[0].length,lists[1].length);i++)for(const list of lists){
++  const both=[v2??[],v1??[]] as Delegation[][];
++  for(let i=0;i<Math.max(both[0].length,both[1].length);i++)for(const list of both){
+     const d=list[i];if(d&&d.to===wallet&&d.full)lends(d.vault,d.type,d.contract,d.tokenId);}
+-  const some=[...vaults].slice(0,VAULTS_MAX),ones=[...single.values()].slice(0,CLONES_PAGE),held=await clonesHeld(chain,some,ones);
++  const some=[...vaults].slice(0,VAULTS_MAX),ones=[...single.values()].slice(0,CLONES_PAGE),held=await tokensHeld(chain,nft,some,ones);
+   const unchecked=!v2||!v1;
+   return {unchecked,complete:!unchecked&&held.complete&&some.length===vaults.size&&ones.length===single.size,tokens:held.tokens};
+ }
+-/** The wallet's own CloneX first. What vaults lend is read apart: anyone can send a wallet delegations, so a lookup that
+- *  fails or is too long never stops the wallet's own claim; the answer is then marked not complete. */
+-async function clonexFound(wallet:string,deps:GoldClaimsDeps):Promise<Found>{
+-  const [own,lent]=await Promise.all([clonesHeld(deps.chain,[wallet]),clonesLent(deps.chain,wallet).catch(e=>{if(e instanceof OwnershipUnavailable)return null;throw e;})]);
++/** The delegate.xyz lists of one wallet, read once for a request however many collections ask. */
++type Lists=()=>ReturnType<typeof delegationsTo>;
++/** The wallet's own tokens first. What vaults lend is read apart: anyone can send a wallet delegations, so a lookup that
++ *  fails or is too long never stops the wallet's own claim; the answer is then marked not complete. Ids the programmes do
++ *  not know are left out: migrations/0031 would refuse the whole claim for one of them. */
++async function collectionFound(nft:Collection,wallet:string,chain:ChainAccess,lists:Lists):Promise<Found>{
++  const [own,lent]=await Promise.all([tokensHeld(chain,nft,[wallet]),tokensLent(chain,nft,wallet,lists).catch(e=>{if(e instanceof OwnershipUnavailable)return null;throw e;})]);
+   const tokens=new Map<number,string>();
+-  for(const [id,holder] of [...lent?.tokens??[],...own.tokens])if(isCloneXDrip(id))tokens.set(id,holder);
++  for(const [id,holder] of [...lent?.tokens??[],...own.tokens])if(id>=nft.first&&id<=nft.last)tokens.set(id,holder);
+   return {complete:own.complete&&lent!==null&&lent.complete,unchecked:lent===null||lent.unchecked,tokens,waiting:[]};
+ }
+ /** The wallet's seats that count now. `prove` reads ownerOf again: the household's own proof may be 30 s old. */
+@@ -115,8 +138,14 @@ async function imdFound(wallet:string,deps:GoldClaimsDeps,prove:boolean):Promise
+   for(const id of ready)if(!owners||owners.get(id)===wallet)tokens.set(Number(id),wallet);
+   return {complete:!view.recheck,unchecked:view.recheck==='limited',tokens,waiting:view.seats.flatMap(s=>s.counts?[]:[{id:Number(s.tokenId),reason:s.reason??'not-seen'}])};
+ }
+-async function find(program:GoldClaimProgram,wallet:string,deps:GoldClaimsDeps,prove=false):Promise<Found>{
+-  return program.id==='imd-agent'?imdFound(wallet,deps,prove):clonexFound(wallet,deps);
++/** Looks for one programme's NFTs; a collection that several programmes share is read once for the request. */
++function finder(wallet:string,deps:GoldClaimsDeps,prove=false):(program:GoldClaimProgram)=>Promise<Found>{
++  let asked:ReturnType<Lists>|undefined;const lists:Lists=()=>asked??=delegationsTo(deps.chain,wallet),read=new Map<Collection,Promise<Found>>();
++  return async program=>{
++    if(program.id==='imd-agent')return imdFound(wallet,deps,prove);
++    const nft=program.contract===AZUKI.contract?AZUKI:CLONEX;let all=read.get(nft);if(!all)read.set(nft,all=collectionFound(nft,wallet,deps.chain,lists));
++    const found=await all;return {...found,tokens:new Map([...found.tokens].filter(([id])=>nft.program(id)===program.id))};
++  };
+ }
+ /** What was found, split by the NFTs already used (read from the database now). */
+ async function viewOf(db:D1Database,program:GoldClaimProgram,found:Found):Promise<GoldClaimView>{
+@@ -126,13 +155,22 @@ async function viewOf(db:D1Database,program:GoldClaimProgram,found:Found):Promis
+   return {state:'ok',complete:found.complete,claimable:[...found.tokens.keys()].filter(id=>!used.has(id)).sort(order),used:[...used].sort(order),
+     waiting:found.waiting.filter(w=>!used.has(w.id)).sort((a,b)=>a.id-b.id)};
+ }
+-/** Tables, rules and view of migrations/0031. A database without them answers 503: nothing is read or credited. */
++const PROGRAM_RULES=[['world_gold_claim_programs_no_update','UPDATE'],['world_gold_claim_programs_no_delete','DELETE'],['world_gold_claim_programs_no_insert','INSERT']] as const;
++/** Tables, rules and view of migrations/0031, and exactly the programmes of src/shared/goldClaims.ts (0031 and 0034). A
++ *  database without them answers 503: nothing is read or credited. */
+ export async function goldClaimsReady(db:D1Database):Promise<boolean>{
+   const names=['world_gold_claims_no_update','world_gold_claims_no_delete','world_gold_claim_tokens_no_update','world_gold_claim_tokens_no_delete','world_gold_claim_programs_no_update','world_gold_claim_programs_no_delete','world_gold_claim_programs_no_insert','world_gold_claim_token_authority','world_gold_claim_authority','world_gold_claim_apply'];
+   // The two rules are also read for the checks that later forms of the migration added under the same names (cb007014, finding 3).
+   const row=await db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE (type='table' AND name IN ('world_gold_claims','world_gold_claim_tokens','world_gold_claim_programs'))
+    OR (type='trigger' AND name IN (SELECT value FROM json_each(?1)) AND (name NOT IN ('world_gold_claim_token_authority','world_gold_claim_authority') OR sql LIKE '%AS BLOB))<>42%')) OR (type='view' AND name='world_gold_history' AND sql LIKE '%world_gold_claims%')`).bind(JSON.stringify(names)).first<{n:number}>();
+-  return row?.n===names.length+4&&await worldGoldSchemaReady(db);
++  if(row?.n!==names.length+4)return false;
++  // The programme table's own three rules, word for word: one made again by hand with less in it is not enough (42b22f94, finding 2).
++  const rules=PROGRAM_RULES.map(([name,event])=>`CREATE TRIGGER ${name} BEFORE ${event} ON world_gold_claim_programs BEGIN SELECT RAISE(ABORT,'IMMUTABLE_CLAIM_PROGRAM'); END`);
++  if((await db.prepare('SELECT COUNT(*) n FROM sqlite_master WHERE type=\'trigger\' AND sql IN (SELECT value FROM json_each(?1))').bind(JSON.stringify(rules)).first<{n:number}>())?.n!==rules.length)return false;
++  const same=await db.prepare(`SELECT (SELECT COUNT(*) FROM world_gold_claim_programs) held,(SELECT COUNT(*) FROM json_each(?1) j JOIN world_gold_claim_programs p ON p.program=json_extract(j.value,'$.id')
++    AND p.contract=json_extract(j.value,'$.contract') AND p.gold=json_extract(j.value,'$.gold') AND p.first_token=json_extract(j.value,'$.firstToken') AND p.last_token=json_extract(j.value,'$.lastToken') AND p.max_tokens=json_extract(j.value,'$.maxTokens')) known`)
++    .bind(JSON.stringify(GOLD_CLAIM_PROGRAMS)).first<{held:number;known:number}>();
++  return same?.held===GOLD_CLAIM_PROGRAMS.length&&same.known===GOLD_CLAIM_PROGRAMS.length&&await worldGoldSchemaReady(db);
+ }
+ type Guard={code:string;sql:string;args:unknown[]};
+ /** Credit the wallet for every NFT in `tokens` that has not been used. One batch: the session and the ledger are checked,
+@@ -177,10 +215,10 @@ export async function handleGoldClaims(request:Request,deps:GoldClaimsDeps):Prom
+     const mayRead=async(budget:string)=>!deps.allow||await deps.allow('home',budget+':'+wallet)&&await deps.allow('code',budget);
+     if(!write){
+       if(!await goldClaimsReady(db))return fail(503,'SCHEMA_INCOMPLETE');
+-      const may=await mayRead(GOLD_CLAIMS_BUDGET);
++      const may=await mayRead(GOLD_CLAIMS_BUDGET),find=finder(wallet,deps);
+       const views=await Promise.all(GOLD_CLAIM_PROGRAMS.map(async(p):Promise<GoldClaimView>=>{
+         if(!may)return {state:'unavailable'};
+-        let found:Found;try{found=await find(p,wallet,deps);}catch(e){if(e instanceof OwnershipUnavailable)return {state:'unavailable'};throw e;}
++        let found:Found;try{found=await find(p);}catch(e){if(e instanceof OwnershipUnavailable)return {state:'unavailable'};throw e;}
+         return viewOf(db,p,found);
+       }));
+       return reply(200,{programs:Object.fromEntries(GOLD_CLAIM_PROGRAMS.map((p,i)=>[p.id,views[i]]))});
+@@ -190,7 +228,7 @@ export async function handleGoldClaims(request:Request,deps:GoldClaimsDeps):Prom
+     if(!program)return fail(400,'BAD_REQUEST');
+     if(!await goldClaimsReady(db))return fail(503,'SCHEMA_INCOMPLETE');
+     if(!await mayRead(GOLD_CLAIM_WRITE_BUDGET))return fail(503,'OWNERSHIP_UNAVAILABLE',{'Retry-After':'30'});
+-    let found:Found;try{found=await find(program,wallet,deps,true);}catch(e){if(e instanceof OwnershipUnavailable)return fail(503,'OWNERSHIP_UNAVAILABLE',{'Retry-After':'30'});throw e;}
++    let found:Found;try{found=await finder(wallet,deps,true)(program);}catch(e){if(e instanceof OwnershipUnavailable)return fail(503,'OWNERSHIP_UNAVAILABLE',{'Retry-After':'30'});throw e;}
+     const claimed=await creditGoldClaim(db,{program,wallet,tokens:found.tokens,tokenHash:session.tokenHash,config,nowMs:clock()});
+     // Nothing credited and something not checked: "try again", never "0 claimed" (cb007014, findings 6 and 8).
+     if(!claimed.tokens&&found.unchecked)return fail(503,'OWNERSHIP_UNAVAILABLE',{'Retry-After':'30'});
+diff --git a/server/held-scan.ts b/server/held-scan.ts
+new file mode 100644
+index 0000000..2fcd3da
+--- /dev/null
++++ b/server/held-scan.ts
+@@ -0,0 +1,28 @@
++import {address,num} from './multicall-words.ts';
++// Which of a contract's NFTs some wallets hold, for a contract whose own list by owner is too slow to use: Azuki's
++// tokenOfOwnerByIndex walks the whole collection for every single token (over 16.7 million gas for one).
++// This is the creation code of tools/held-scan/HeldScan.sol, sent as the data of an eth_call that names no contract. It is
++// never deployed, writes nothing and holds nothing. Each page reads ownerOf for 2,000 ids: 8.1 million gas for one holder
++// and 10.4 million for 100, measured on mainnet on 2026-12-27, and at most 4.9 million more for the longest answer. The call
++// names HELD_SCAN_GAS, so it does not depend on what a node allows by default (Swarm 42b22f94, finding 3).
++// solc 0.8.38, optimizer 10,000 runs, evmVersion cancun, no metadata: tools/held-scan/build.mjs compares the two.
++// tests/held-scan.test.mjs runs this code and pins its hash and the source's.
++/** 16,777,216, the most one Ethereum transaction may use (EIP-7825). */
++export const HELD_SCAN_PAGE=2000,HELD_SCAN_GAS='0x1000000';
++export const HELD_SCAN_CODE='0x608060405234801561000f575f5ffd5b5060405161039b38038061039b83398101604081905261002e9161021b565b5f6100398484610320565b610044906001610339565b6001600160401b0381111561005b5761005b6101f7565b604051908082528060200260200182016040528015610084578160200160208202803683370190505b5090505f845b8481116101d5576040516331a9108f60e11b8152600481018290525f906001600160a01b03891690636352211e90602401602060405180830381865afa1580156100d6573d5f5f3e3d5ffd5b505050506040513d601f19601f820116820180604052508101906100fa919061034c565b85519091505f905b80821015610151575f6001828401901c90505f8160051b60208a0101519050846001600160a01b0316816001600160a01b031610156101465781600101935061014a565b8192505b5050610102565b86518210801561018b5750826001600160a01b03168783815181106101785761017861036e565b60200260200101516001600160a01b0316145b156101c157602082901b841786866101a281610382565b9750815181106101b4576101b461036e565b6020026020010181815250505b505050806101ce90610382565b905061008a565b506020810260208301f35b6001600160a01b03811681146101f4575f5ffd5b50565b634e487b7160e01b5f52604160045260245ffd5b8051610216816101e0565b919050565b5f5f5f5f6080858703121561022e575f5ffd5b8451610239816101e0565b60208601516040870151606088015192965090945092506001600160401b03811115610263575f5ffd5b8501601f81018713610273575f5ffd5b80516001600160401b0381111561028c5761028c6101f7565b604051600582901b90603f8201601f191681016001600160401b03811182821017156102ba576102ba6101f7565b60405291825260208184018101929081018a8411156102d7575f5ffd5b6020850194505b838510156102fd576102ef8561020b565b8152602094850194016102de565b50969995985093965050505050565b634e487b7160e01b5f52601160045260245ffd5b818103818111156103335761033361030c565b92915050565b808201808211156103335761033361030c565b5f6020828403121561035c575f5ffd5b8151610367816101e0565b9392505050565b634e487b7160e01b5f52603260045260245ffd5b5f600182016103935761039361030c565b506001019056fe' as const;
++/** The call data for one page: ids first..last of `contract`, looked for in `holders`, which must be in
++ *  ascending order without repeats. */
++export const heldScanData=(contract:`0x${string}`,first:number,last:number,holders:readonly `0x${string}`[]):`0x${string}`=>
++  `${HELD_SCAN_CODE as `0x${string}`}${address(contract)}${num(first)}${num(last)}${num(128)}${num(holders.length)}${holders.map(address).join('')}`;
++/** The answer: one word for each token found, place in `holders` << 32 | id. Anything else is null. An empty answer reads
++ *  as "none", so the caller compares the number found with balanceOf. */
++export function readHeldScan(result:unknown,first:number,last:number,holders:number):{holder:number;id:number}[]|null{
++  if(typeof result!=='string'||!/^0x(?:[0-9a-f]{64})*$/i.test(result)||result.length>2+64*(last-first+1))return null;
++  const out:{holder:number;id:number}[]=[];let before=first-1;
++  for(let i=2;i<result.length;i+=64){
++    const word=result.slice(i,i+64),holder=Number.parseInt(word.slice(48,56),16),id=Number.parseInt(word.slice(56),16);
++    if(!/^0{48}/.test(word)||holder>=holders||id<=before||id>last)return null;
++    before=id;out.push({holder,id});
++  }
++  return out;
++}
+diff --git a/server/multicall-words.ts b/server/multicall-words.ts
+new file mode 100644
+index 0000000..874dacd
+--- /dev/null
++++ b/server/multicall-words.ts
+@@ -0,0 +1,46 @@
++// Multicall3 aggregate3 put together and read as hex text, for the GOLD claims (server/gold-claims.ts). A holder's list can
++// need 2,400 calls in one request, and viem's general encoder and decoder alone took more than the Worker's CPU for a
++// request then (Swarm 42b22f94, finding 1). Every argument here is one word, so nothing needs a general encoder.
++// tests/multicall-words.test.mjs compares both directions with viem, byte for byte.
++type Hex=`0x${string}`;
++/** One call: `data` is the call data as hex without 0x. */
++export type WordCall={target:string;allowFailure:boolean;data:string};
++/** A whole number, not negative, as one word. */
++export const num=(n:number|bigint)=>n.toString(16).padStart(64,'0');
++const ZERO=num(0),ONE=num(1),THREE_WORDS=num(96);
++/** A 20-byte address (0x and 40 hex digits) as one word. */
++export const address=(a:string)=>a.slice(2).toLowerCase().padStart(64,'0');
++export const CALL={
++  blockNumber:()=>'42cbb15c',
++  balanceOf:(owner:string)=>'70a08231'+address(owner),
++  ownerOf:(id:bigint)=>'6352211e'+num(id),
++  tokenOfOwnerByIndex:(owner:string,index:bigint)=>'2f745c59'+address(owner)+num(index),
++};
++/** aggregate3((address target,bool allowFailure,bytes callData)[]). The pieces are joined once: a text made of many small
++ *  sums is only put together when it is sent, which cost more than all the rest. */
++export function aggregate3Data(calls:readonly WordCall[]):Hex{
++  const places:string[]=[],tuples:string[]=[],heads=new Map<string,string>();let at=calls.length*32;
++  for(const c of calls){
++    const bytes=c.data.length/2,padded=Math.ceil(bytes/32)*32,kind=c.target+c.allowFailure+bytes;
++    // Everything before the call data is the same for calls of one kind to one contract.
++    let head=heads.get(kind);if(head===undefined)heads.set(kind,head=[address(c.target),c.allowFailure?ONE:ZERO,THREE_WORDS,num(bytes)].join(''));
++    places.push(num(at));at+=128+padded;
++    tuples.push(head,c.data,'0'.repeat(padded*2-c.data.length));
++  }
++  return ['0x82ad56cb',num(32),num(calls.length),...places,...tuples].join('') as Hex;
++}
++/** The (bool success,bytes returnData)[] of an answer; null when it is not exactly `count` whole results. */
++export function aggregate3Results(result:unknown,count:number):{success:boolean;returnData:Hex}[]|null{
++  if(typeof result!=='string'||!result.startsWith('0x')||result.length%2||/[^0-9a-f]/i.test(result.slice(2)))return null;
++  const size=result.length/2-1;
++  // A number at a byte offset. NaN when it is outside the answer or absurdly large, so every comparison below fails.
++  const read=(at:number)=>{if(!(at+32<=size))return Number.NaN;const v=Number('0x'+result.slice(2+at*2,66+at*2));return v<2**48?v:Number.NaN;};
++  if(read(0)!==32||read(32)!==count)return null;
++  const out:{success:boolean;returnData:Hex}[]=[];
++  for(let i=0;i<count;i++){
++    const tuple=64+read(64+i*32),success=read(tuple),bytes=tuple+read(tuple+32),length=read(bytes),end=bytes+32+length;
++    if(!((success===0||success===1)&&end<=size))return null;
++    out.push({success:success===1,returnData:`0x${result.slice(66+bytes*2,2+end*2)}`});
++  }
++  return out;
++}
+diff --git a/src/shared/goldClaims.ts b/src/shared/goldClaims.ts
+index ada0fec..fb3b552 100644
+--- a/src/shared/goldClaims.ts
++++ b/src/shared/goldClaims.ts
+@@ -1,8 +1,15 @@
+-// GOLD for NFT holders (owner decision 2026-12-24): press Claim, once for each NFT. The amounts, the contracts and the
+-// token ranges are also fixed in migrations/0031 (world_gold_claim_programs), which is what a credit is checked against.
++// GOLD for NFT holders (owner decisions 2026-12-24 and 2026-12-27): press Claim, once for each NFT. The amounts, the
++// contracts and the token ranges are also fixed in migrations/0031 and 0034 (world_gold_claim_programs), which is what a
++// credit is checked against. A CloneX or an Azuki belongs to exactly one programme, the highest it qualifies for
++// (server/clonex-drip.ts, server/azuki-tiers.ts).
++const CLONEX='0x49cf6f5d44e70224e2e23fdcdd2c053f30ada28b',AZUKI='0xed5af388653567af2f388e6224dc7c4b3241c544';
+ export const GOLD_CLAIM_PROGRAMS=Object.freeze([
+   Object.freeze({id:'imd-agent',contract:'0x0000ec93127baa929e58e97dd0095a2bfb38ec1d',gold:2000,firstToken:0,lastToken:1999,maxTokens:2000}),
+-  Object.freeze({id:'clonex-drip',contract:'0x49cf6f5d44e70224e2e23fdcdd2c053f30ada28b',gold:1000,firstToken:1,lastToken:19764,maxTokens:3052})
++  Object.freeze({id:'clonex-drip',contract:CLONEX,gold:1000,firstToken:1,lastToken:19764,maxTokens:3052}),
++  Object.freeze({id:'clonex',contract:CLONEX,gold:500,firstToken:1,lastToken:19764,maxTokens:16712}),
++  Object.freeze({id:'azuki-spirit',contract:AZUKI,gold:2000,firstToken:0,lastToken:9999,maxTokens:97}),
++  Object.freeze({id:'azuki-rare',contract:AZUKI,gold:1000,firstToken:0,lastToken:9999,maxTokens:857}),
++  Object.freeze({id:'azuki',contract:AZUKI,gold:500,firstToken:0,lastToken:9999,maxTokens:9046})
+ ] as const);
+ export type GoldClaimProgram=typeof GOLD_CLAIM_PROGRAMS[number];
+ export type GoldClaimProgramId=GoldClaimProgram['id'];
+diff --git a/src/world/GoldClaims.tsx b/src/world/GoldClaims.tsx
+index d46f98f..ab4dddf 100644
+--- a/src/world/GoldClaims.tsx
++++ b/src/world/GoldClaims.tsx
+@@ -8,6 +8,17 @@ import {GOLD_CLAIM_PROGRAMS,type GoldClaimProgram,type GoldClaimProgramId,type G
+  *  to claim and is one line otherwise. Nothing is shown before the server has answered or while the feature is closed. */
+ type Notice={program:GoldClaimProgramId;result:GoldClaimResult};
+ const WAITING_SHOWN=6;
++/** What a card says of its programme: which NFTs, in both languages, the unit in English, and the line when none is held. */
++const CARD:Record<GoldClaimProgramId,{title:[string,string];unit:string;none:[string,string]}>={
++  'imd-agent':{title:['IMD active agent','Active IMD agent'],unit:'seat',none:['目前沒有可以領的席位。','No seat can be claimed right now.']},
++  'clonex-drip':{title:['CloneX · MURAKAMI DRIP','CloneX · MURAKAMI DRIP'],unit:'CloneX',none:['這個錢包沒有 MURAKAMI DRIP 的 CloneX。','This wallet has no CloneX with MURAKAMI DRIP.']},
++  'clonex':{title:['CloneX · 其他','CloneX · all others'],unit:'CloneX',none:['這個錢包沒有其他 CloneX。','This wallet has no other CloneX.']},
++  'azuki-spirit':{title:['Azuki · 靈體（Spirit）','Azuki · Spirit'],unit:'Azuki',none:['這個錢包沒有靈體 Azuki。','This wallet has no Spirit Azuki.']},
++  'azuki-rare':{title:['Azuki · 有 Special 或金色特徵','Azuki · Special or golden trait'],unit:'Azuki',none:['這個錢包沒有這一級的 Azuki。','This wallet has no Azuki of this kind.']},
++  'azuki':{title:['Azuki · 其他','Azuki · all others'],unit:'Azuki',none:['這個錢包沒有其他 Azuki。','This wallet has no other Azuki.']}
++};
++/** Six programmes: one that names nothing for this wallet, wholly checked, is left out once another has something to say. */
++const idle=(v:GoldClaimView)=>v.state==='ok'&&v.complete&&!v.claimable.length&&!v.used.length&&!v.waiting.length;
+ const n=(v:number)=>v.toLocaleString('en-US');
+ /** The GOLD that can be claimed now. */
+ export const claimableGold=(read:GoldClaimsRead|null):number=>read?.kind==='ok'?GOLD_CLAIM_PROGRAMS.reduce((sum,p)=>{const v=read.views[p.id];return sum+(v.state==='ok'?v.claimable.length*p.gold:0);},0):0;
+@@ -21,17 +32,17 @@ export function GoldClaimsView({read,busy,notice,open,onOpen,onClaim,onCheck}:{r
+   const problem=(code:string)=>code==='OWNERSHIP_UNAVAILABLE'?text('暫時讀不到鏈上資料，這次沒有領取。請稍後再試。','Chain data could not be read, so nothing was claimed. Try again shortly.')
+     :code==='RATE_LIMITED'?text('按得太快了，請等一分鐘再試。','Too many tries. Wait a minute and try again.')
+     :code==='AUTH_REQUIRED'||code==='SESSION_EXPIRED'?text('登入已過期，請重新登入錢包。','Your sign-in has expired. Sign in with your wallet again.')
+-    :code==='EOA_REQUIRED'?text('這是合約錢包（例如 Safe），領到的 GOLD 不能使用，所以不能在這裡領。CloneX 可以用 delegate.xyz 授權給一般錢包，再用那個錢包登入領取；IMD 席位要由一般錢包持有才能領。','This is a contract wallet (such as a Safe). It could not spend the GOLD, so it cannot claim here. For CloneX, delegate to an ordinary wallet through delegate.xyz and sign in with that wallet to claim. IMD seats can only be claimed by an ordinary wallet that holds them.')
++    :code==='EOA_REQUIRED'?text('這是合約錢包（例如 Safe），領到的 GOLD 不能使用，所以不能在這裡領。CloneX 和 Azuki 可以用 delegate.xyz 授權給一般錢包，再用那個錢包登入領取；IMD 席位要由一般錢包持有才能領。','This is a contract wallet (such as a Safe). It could not spend the GOLD, so it cannot claim here. For CloneX and Azuki, delegate to an ordinary wallet through delegate.xyz and sign in with that wallet to claim. IMD seats can only be claimed by an ordinary wallet that holds them.')
+     :code==='NO_ANSWER'?text('沒有收到回覆。請按「重新檢查」看結果；同一隻 NFT 不會重複入帳。','No answer arrived. Press Check again to see the result; an NFT is never credited twice.')
+     :text('暫時不能領取，請稍後再試。','Claiming is not available right now. Try again later.');
+   const card=(p:GoldClaimProgram,view:GoldClaimView)=>{
+-    const imd=p.id==='imd-agent',ok=view.state==='ok'?view:null,ready=ok?.claimable.length??0,mine=notice?.program===p.id?notice.result:null;
+-    const units=(k:number)=>imd?text(`${n(k)} 個席位`,`${n(k)} ${k===1?'seat':'seats'}`):text(`${n(k)} 隻`,`${n(k)} CloneX`);
++    const imd=p.id==='imd-agent',about=CARD[p.id],ok=view.state==='ok'?view:null,ready=ok?.claimable.length??0,mine=notice?.program===p.id?notice.result:null;
++    const units=(k:number)=>imd?text(`${n(k)} 個席位`,`${n(k)} ${k===1?'seat':'seats'}`):text(`${n(k)} 隻`,`${n(k)} ${about.unit}`);
+     return <li key={p.id} className="gold-claim">
+-      <p className="gold-claim-title"><strong>{imd?text('IMD active agent','Active IMD agent'):'CloneX · MURAKAMI DRIP'}</strong><span>{imd?text(`每個席位 ${n(p.gold)} GOLD`,`${n(p.gold)} GOLD a seat`):text(`每隻 ${n(p.gold)} GOLD`,`${n(p.gold)} GOLD each`)}</span></p>
++      <p className="gold-claim-title"><strong>{text(...about.title)}</strong><span>{imd?text(`每個席位 ${n(p.gold)} GOLD`,`${n(p.gold)} GOLD a seat`):text(`每隻 ${n(p.gold)} GOLD`,`${n(p.gold)} GOLD each`)}</span></p>
+       {!ok?<p className="small-note" role="status">{text('暫時讀不到鏈上資料，無法確認你的持有。','Chain data could not be read, so your holdings are not known right now.')}</p>:<>
+         {ready>0?<button className="primary" disabled={busy!==null} onClick={()=>onClaim(p.id)}>{busy===p.id?text('領取中…','Claiming…'):text(`領取 ${n(ready*p.gold)} GOLD（${units(ready)}）`,`Claim ${n(ready*p.gold)} GOLD (${units(ready)})`)}</button>
+-          :<p className="small-note">{ok.used.length?text('可以領的都已經領過了。','Everything you can claim has been claimed.'):imd?text('目前沒有可以領的席位。','No seat can be claimed right now.'):text('這個錢包沒有 MURAKAMI DRIP 的 CloneX。','This wallet has no CloneX with MURAKAMI DRIP.')}</p>}
++          :<p className="small-note">{ok.used.length?text('可以領的都已經領過了。','Everything you can claim has been claimed.'):text(...about.none)}</p>}
+         {ready>0&&ok.used.length>0&&<p className="small-note">{text(`已經領過：${units(ok.used.length)}`,`Already claimed: ${units(ok.used.length)}`)}</p>}
+         {ok.waiting.length>0&&<><p className="small-note">{text('還不能領的席位：','Seats that cannot be claimed yet:')}</p><ul className="gold-claim-waiting">{ok.waiting.slice(0,WAITING_SHOWN).map(w=><li key={w.id}>#{w.id} {why(w.reason)}</li>)}{ok.waiting.length>WAITING_SHOWN&&<li>{text(`還有 ${ok.waiting.length-WAITING_SHOWN} 個`,`and ${ok.waiting.length-WAITING_SHOWN} more`)}</li>}</ul></>}
+         {!ok.complete&&<p className="small-note">{text('這次沒能查完全部，可能還有沒列出的。可以先領這些，稍後再檢查。','Not everything could be checked, so some may be missing. You can claim these now and check again later.')}</p>}
+@@ -39,11 +50,12 @@ export function GoldClaimsView({read,busy,notice,open,onOpen,onClaim,onCheck}:{r
+       {mine&&<p className="gold-claim-result" role="status" data-ok={mine.kind==='ok'}>{mine.kind==='failed'?problem(mine.code):mine.tokens>0?text(`已入帳 ${n(mine.gold)} GOLD（${units(mine.tokens)}）`,`${n(mine.gold)} GOLD credited (${units(mine.tokens)})`):text('沒有新的可以領。','There was nothing new to claim.')}</p>}
+     </li>;
+   };
++  const views=read.kind==='ok'?read.views:null,shown=views?GOLD_CLAIM_PROGRAMS.filter(p=>!idle(views[p.id])||notice?.program===p.id):[];
+   return <details className="gold-claims" open={open} onToggle={e=>onOpen(e.currentTarget.open)}>
+     <summary><h3>{text('NFT 持有者領 GOLD','GOLD for NFT holders')}</h3>{total>0?<span>{text(`可領 ${n(total)} GOLD`,`${n(total)} GOLD ready`)}</span>:unknown&&<span>{text('暫時查不到','Not known right now')}</span>}</summary>
+     <p className="small-note">{text('每隻 NFT 只能領一次，換了主人也不能再領。','Each NFT can be claimed once, even after it changes hands.')}</p>
+     {read.kind==='failed'?<p className="small-note" role="status">{read.code==='RATE_LIMITED'||read.code==='AUTH_REQUIRED'||read.code==='SESSION_EXPIRED'||contract?problem(read.code):text('暫時查不到，請稍後重新檢查。','This could not be checked. Try again shortly.')}</p>
+-      :<ul className="gold-claim-list">{GOLD_CLAIM_PROGRAMS.map(p=>card(p,read.views[p.id]))}</ul>}
++      :<ul className="gold-claim-list">{(shown.length?shown:GOLD_CLAIM_PROGRAMS).map(p=>card(p,read.views[p.id]))}</ul>}
+     {!contract&&<button className="gold-claims-check" disabled={busy!==null} onClick={onCheck}>{busy==='check'?text('檢查中…','Checking…'):text('重新檢查','Check again')}</button>}
+   </details>;
+ }
+diff --git a/tests/gold-claims-chain.mjs b/tests/gold-claims-chain.mjs
+index 342eba9..15b6930 100644
+--- a/tests/gold-claims-chain.mjs
++++ b/tests/gold-claims-chain.mjs
+@@ -1,25 +1,36 @@
+ import assert from 'node:assert/strict';
+-import {decodeFunctionData,encodeAbiParameters,encodeFunctionResult,multicall3Abi} from 'viem';
++import {decodeAbiParameters,decodeFunctionData,encodeAbiParameters,encodeFunctionResult,multicall3Abi} from 'viem';
+ import {MULTICALL3} from '../server/ownership.ts';
+ import {BY_DELEGATE,DELEGATE_V1,DELEGATE_V2,INCOMING} from '../server/clone-pods.ts';
+-import {GOLD_CLAIM_PROGRAMS} from '../src/shared/goldClaims.ts';
+-// A fake Ethereum for the GOLD claims: who holds each CloneX and each IMD seat, and the delegate.xyz lists. It answers
+-// Multicall3 only (the one contract server/gold-claims.ts calls), from what the call itself asks.
+-export const SEATS=GOLD_CLAIM_PROGRAMS[0].contract,CLONEX=GOLD_CLAIM_PROGRAMS[1].contract;
++import {HELD_SCAN_CODE,HELD_SCAN_GAS,HELD_SCAN_PAGE} from '../server/held-scan.ts';
++import {GOLD_CLAIM_PROGRAMS,goldClaimProgram} from '../src/shared/goldClaims.ts';
++// A fake Ethereum for the GOLD claims: who holds each CloneX, each Azuki and each IMD seat, and the delegate.xyz lists. It answers
++// Multicall3, and the scan of Azuki that names no contract (server/held-scan.ts), from what the call itself asks.
++export const SEATS=GOLD_CLAIM_PROGRAMS[0].contract,CLONEX=GOLD_CLAIM_PROGRAMS[1].contract,AZUKI=goldClaimProgram('azuki').contract;
++export const HELD_SCAN_ARGS=[{type:'address'},{type:'uint256'},{type:'uint256'},{type:'address[]'}];
+ export const NONE='0x'+'0'.repeat(40),FULL='0x'+'0'.repeat(64),SOME_RIGHTS='0x'+'0'.repeat(63)+'1';
+ export const v2=(to,from,patch={})=>({type_:1,to,from,rights:FULL,contract_:NONE,tokenId:0n,amount:0n,...patch});
+ export const v1=(delegate,vault,patch={})=>({type_:1,vault,delegate,contract_:NONE,tokenId:0n,...patch});
+ const ABI=[{type:'function',name:'balanceOf',stateMutability:'view',inputs:[{name:'o',type:'address'}],outputs:[{name:'',type:'uint256'}]},
+  {type:'function',name:'tokenOfOwnerByIndex',stateMutability:'view',inputs:[{name:'o',type:'address'},{name:'i',type:'uint256'}],outputs:[{name:'',type:'uint256'}]},
+  {type:'function',name:'ownerOf',stateMutability:'view',inputs:[{name:'id',type:'uint256'}],outputs:[{name:'',type:'address'}]}];
+-/** `clones` and `seats`: token id → lowercase owner. `mode` / `registry` break the token calls / the delegate lookups.
++/** `clones`, `azukis` and `seats`: token id → lowercase owner. `scan` breaks the scan of Azuki; `scans` lists its pages. `mode` / `registry` break the token calls / the delegate lookups.
+  *  `before(kind)` runs before a call is answered ('tokens' or 'registry'). `asked` lists every call's targets and block. */
+-export function claimsChain({clones={},seats={}}={}){
+- const c={key:'k',clones,seats,v2:{},v1:{},mode:'ok',registry:'ok',before:null,asked:[],block:26_700_000n};
+- const listed=o=>Object.entries(c.clones).filter(([,h])=>h===o).map(([id])=>BigInt(id)).sort((a,b)=>a<b?-1:1);
++export function claimsChain({clones={},azukis={},seats={}}={}){
++ const c={key:'k',clones,azukis,seats,scan:'ok',scans:[],v2:{},v1:{},mode:'ok',registry:'ok',before:null,asked:[],block:26_700_000n};
++ const listed=(o,book=c.clones)=>Object.entries(book).filter(([,h])=>h===o).map(([id])=>BigInt(id)).sort((a,b)=>a<b?-1:1);
+  const word=v=>encodeAbiParameters([{type:'uint256'}],[v]);
++ const scan=async(data,block)=>{
++  assert.ok(data.startsWith(HELD_SCAN_CODE));const [contract,first,last,holders]=decodeAbiParameters(HELD_SCAN_ARGS,'0x'+data.slice(HELD_SCAN_CODE.length));
++  assert.equal(contract.toLowerCase(),AZUKI);assert.notEqual(block,'latest','a scan reads the block the balances were read at');assert.ok(last-first<BigInt(HELD_SCAN_PAGE));assert.ok(holders.every((h,i)=>!i||h.toLowerCase()>holders[i-1].toLowerCase()),'the scan needs its holders in order');
++  const page=c.scans.push({first:Number(first),last:Number(last),block,holders:holders.map(h=>h.toLowerCase())});await c.before?.('scan',block);
++  if(c.scan==='http')return new Response('no',{status:500});if(c.scan==='error')return Response.json({jsonrpc:'2.0',id:1,error:{code:3}});if(c.scan==='empty')return Response.json({jsonrpc:'2.0',id:1,result:'0x'});
++  const words=Object.entries(c.azukis).map(([id,o])=>[Number(id),holders.findIndex(h=>h.toLowerCase()===o)]).filter(([id,i])=>i>=0&&id>=first&&id<=last).sort((a,b)=>a[0]-b[0]).map(([id,i])=>(BigInt(i)<<32n|BigInt(id)).toString(16).padStart(64,'0'));
++  if(c.scan==='short')words.pop();if(c.scan==='twice'&&words.length)words.push(words[0]);if(c.scan==='stranger')words.push((BigInt(holders.length)<<32n|last).toString(16).padStart(64,'0'));
++  return Response.json({jsonrpc:'2.0',id:1,result:'0x'+words.join('')+(c.scan==='odd'?'ab':'')});
++ };
+  c.fetch=async(url,init)=>{
+-  const {method,params:[{to,data},block]}=JSON.parse(init.body);assert.equal(method,'eth_call');assert.equal(to,MULTICALL3);
++  const {method,params:[{to,data,gas},block]}=JSON.parse(init.body);assert.equal(method,'eth_call');if(to===undefined){assert.equal(gas,HELD_SCAN_GAS);return scan(data,block);}assert.equal(to,MULTICALL3);
+   const [calls]=decodeFunctionData({abi:multicall3Abi,data}).args,registry=[DELEGATE_V2,DELEGATE_V1].includes(calls[0].target.toLowerCase());
+   c.asked.push({registry,block,targets:calls.map(x=>x.target.toLowerCase())});await c.before?.(registry?'registry':'tokens',block);
+   const mode=registry?c.registry:c.mode;
+@@ -33,13 +44,13 @@ export function claimsChain({clones={},seats={}}={}){
+     const abi=two?INCOMING:BY_DELEGATE,{functionName,args}=decodeFunctionData({abi,data:callData});
+     return {success:true,returnData:encodeFunctionResult({abi,functionName,result:(two?c.v2:c.v1)[args[0].toLowerCase()]??[]})};
+    }
+-   const book={[CLONEX]:c.clones,[SEATS]:c.seats}[target.toLowerCase()];assert.ok(book,'only the two contracts are read');
++   const book={[CLONEX]:c.clones,[AZUKI]:c.azukis,[SEATS]:c.seats}[target.toLowerCase()];assert.ok(book,'only the three contracts are read');
+    const {functionName,args}=decodeFunctionData({abi:ABI,data:callData});
+    if(functionName==='ownerOf'){const o=book[String(args[0])];return o?{success:true,returnData:encodeAbiParameters([{type:'address'}],[o])}:{success:false,returnData:'0x'};}
+-   assert.equal(target.toLowerCase(),CLONEX,'the seat contract has no list by owner');
+-   const held=listed(args[0].toLowerCase());
++   assert.notEqual(target.toLowerCase(),SEATS,'the seat contract has no list by owner');
++   const held=listed(args[0].toLowerCase(),book);
+    if(functionName==='balanceOf')return {success:true,returnData:word(BigInt(held.length))};
+-   assert.notEqual(block,'latest','a list is read at the block its length was read at');
++   assert.equal(target.toLowerCase(),CLONEX,'Azuki is never listed one by one: too much gas');assert.notEqual(block,'latest','a list is read at the block its length was read at');
+    const id=held[Number(args[1])];return id===undefined?{success:false,returnData:'0x'}:{success:true,returnData:word(id)};
+   });
+   if(mode==='short')out=out.slice(0,-1);
+diff --git a/tests/gold-claims-recovery.test.mjs b/tests/gold-claims-recovery.test.mjs
+index 699082a..f7d85f2 100644
+--- a/tests/gold-claims-recovery.test.mjs
++++ b/tests/gold-claims-recovery.test.mjs
+@@ -5,6 +5,7 @@ import {defineEconomyConfig} from '../server/economy-config.ts';
+ import {ingestEconomyEvents} from '../server/economy-ledger.ts';
+ import {applyEconomyRecovery,prepareEconomyRecovery,preflightEconomyRecovery} from '../server/economy-recovery.ts';
+ import {CLONEX_DRIP_IDS} from '../server/clonex-drip.ts';
++import {AZUKI_RARE_IDS,AZUKI_SPIRIT_IDS,azukiTier} from '../server/azuki-tiers.ts';
+ import {GOLD_CLAIM_PROGRAMS} from '../src/shared/goldClaims.ts';
+ import {fixture,NOW,H} from './world-gold-audit5-fixture.mjs';
+ // The claims are a GOLD book of their own (migrations/0031), so the recovery's balance check must count them
+@@ -44,13 +45,14 @@ test('every holder claiming once still fits a recovery plan',async()=>{
+  }finally{f.close();shadow?.raw.close();}
+ });
+ // Swarm 664aa0be finding 3: the pages of all tables were compared in one statement, one parameter a page, so 3,456
+-// claimers were more than its 100 parameters. Every NFT of both programmes, each claimed by a wallet of its own:
++// claimers were more than its 100 parameters. Every NFT of migrations/0031's two programmes, each claimed by a wallet of
++// its own. That is 5,052 entries; what all six programmes together can reach is the last test of this group.
+ const EVERY=GOLD_CLAIM_PROGRAMS[0].maxTokens+GOLD_CLAIM_PROGRAMS[1].maxTokens,walletOf=i=>'0x'+(i+1).toString(16).padStart(40,'0');
+ function claimEvery(db){
+  const token=db.raw.prepare('INSERT INTO world_gold_claim_tokens(contract,token_id,program,claim_id,holder) VALUES(?,?,?,?,?)'),entry=db.raw.prepare("INSERT INTO world_gold_claims(id,wallet,delta,kind,reference,program,tokens,created_ms) VALUES(?,?,?,'nft-claim',?,?,1,?)");
+  db.raw.exec('BEGIN');for(let i=0;i<EVERY;i++){const n=CLONEX_DRIP_IDS.length,p=GOLD_CLAIM_PROGRAMS[i<n?1:0],id=crypto.randomUUID();token.run(p.contract,i<n?CLONEX_DRIP_IDS[i]:i-n,p.id,id,walletOf(i));entry.run(id,walletOf(i),p.gold,'nft-claim:'+id,p.id,NOW);}db.raw.exec('COMMIT');
+ }
+-test('a recovery plan holds and applies when every NFT was claimed by a wallet of its own; each statement stays small',async()=>{
++test('a recovery plan holds and applies with 5,052 entries, every NFT of the first two programmes claimed by a wallet of its own; each statement stays small',async()=>{
+  const f=await fixture();let shadow;try{
+   assert.equal(EVERY,5052);const r=await recover(f);shadow=r.shadow;claimEvery(f.db);
+   const out=await preflightEconomyRecovery(f.db,shadow,f.config,r.next,args);assert.equal(out.status,'ready',JSON.stringify(out.capacityFailure));
+@@ -79,6 +81,22 @@ test('a change to any page after planning stops the whole plan, whichever statem
+   f.db.batch=plain;await applyEconomyRecovery(f.db,shadow,f.config,r.next,{...args,expectedPlanHash:plan.hash});assert.equal(count()[0],before[0]+1);
+  }finally{f.close();shadow?.raw.close();}
+ });
++// Swarm 42b22f94 finding 4, a known limit: since migrations/0034 there can be 31,764 entries,
++// and a plan has room for about 20,000. Past that it is refused whole, before anything is written, and RECOVERY_LIMITS
++// (server/economy-recovery.ts, a file of the audited wallet set) has to be raised and reviewed first.
++test('known limit: past about 20,000 entries, of the 31,764 there can be, a recovery plan is refused and nothing changes',async()=>{
++ const f=await fixture();let shadow;try{
++  assert.equal(GOLD_CLAIM_PROGRAMS.reduce((n,p)=>n+p.maxTokens,0),31_764);const r=await recover(f);shadow=r.shadow;
++  const drip=new Set(CLONEX_DRIP_IDS),ids={'imd-agent':Array.from({length:2000},(_,i)=>i),'clonex-drip':CLONEX_DRIP_IDS,'clonex':Array.from({length:19764},(_,i)=>i+1).filter(id=>!drip.has(id)),
++   'azuki-spirit':AZUKI_SPIRIT_IDS,'azuki-rare':AZUKI_RARE_IDS,'azuki':Array.from({length:10000},(_,i)=>i).filter(id=>azukiTier(id)==='azuki')};
++  const token=f.db.raw.prepare('INSERT INTO world_gold_claim_tokens(contract,token_id,program,claim_id,holder) VALUES(?,?,?,?,?)'),entry=f.db.raw.prepare("INSERT INTO world_gold_claims(id,wallet,delta,kind,reference,program,tokens,created_ms) VALUES(?,?,?,'nft-claim',?,?,1,?)");
++  // The rule that counts a programme's tokens again for every token is lifted while the book is filled: it only takes time here.
++  const rule=f.db.raw.prepare("SELECT sql FROM sqlite_master WHERE name='world_gold_claim_token_authority'").get().sql;let n=0;f.db.raw.exec('BEGIN;DROP TRIGGER world_gold_claim_token_authority');for(const p of GOLD_CLAIM_PROGRAMS)for(const t of ids[p.id].slice(0,8000)){const id=crypto.randomUUID(),w=walletOf(n++);token.run(p.contract,t,p.id,id,w);entry.run(id,w,p.gold,'nft-claim:'+id,p.id,NOW);}f.db.raw.exec(rule+';COMMIT');
++  assert.equal(n,22_006);assert.equal(f.db.raw.prepare('SELECT COUNT(*) n FROM world_gold_claims').get().n,n);
++  const out=await preflightEconomyRecovery(f.db,shadow,f.config,r.next,args);assert.notEqual(out.status,'ready');assert.equal(out.capacityFailure.metric,'planBytes');
++  assert.equal(f.db.raw.prepare('SELECT COUNT(*) n FROM economy_recoveries').get().n,0);
++ }finally{f.close();shadow?.raw.close();}
++});
+ test('a recovery plan still refuses a balance no ledger explains',async()=>{
+  const f=await fixture();let shadow;try{
+   const r=await recover(f);shadow=r.shadow;claim(f.db,'a',CLONEX_DRIP_IDS.slice(0,1));f.db.raw.prepare('UPDATE economy_gold_accounts SET balance=balance+1 WHERE wallet=?').run(RECIPIENT);
+diff --git a/tests/gold-claims-ui.test.mjs b/tests/gold-claims-ui.test.mjs
+index 33bcb20..545222e 100644
+--- a/tests/gold-claims-ui.test.mjs
++++ b/tests/gold-claims-ui.test.mjs
+@@ -10,7 +10,7 @@ import {claimGold,claimWallet,fetchGoldClaims,parseClaimView} from '../src/world
+ registerHooks({load(url,context,next){if(!url.startsWith('file:')||!url.endsWith('.tsx'))return next(url,context);const file=fileURLToPath(url);return {format:'module',shortCircuit:true,source:ts.transpileModule(readFileSync(file,'utf8'),{fileName:file,compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}}).outputText};}});
+ globalThis.location=new URL('https://imdember.com/?lang=zh');globalThis.localStorage={getItem:()=>null,setItem(){}};
+ const {GoldClaimsView,claimableGold}=await import('../src/world/GoldClaims.tsx'),{LanguageProvider}=await import('../src/world/i18n.tsx');
+-const ok=(patch={})=>({state:'ok',complete:true,claimable:[],used:[],waiting:[],...patch}),views=(imd=ok(),drip=ok())=>({kind:'ok',views:{'imd-agent':imd,'clonex-drip':drip}});
++const ok=(patch={})=>({state:'ok',complete:true,claimable:[],used:[],waiting:[],...patch}),views=(imd=ok(),drip=ok(),rest={})=>({kind:'ok',views:{'imd-agent':imd,'clonex-drip':drip,'clonex':ok(),'azuki-spirit':ok(),'azuki-rare':ok(),'azuki':ok(),...rest}});
+ const html=(read,patch={},lang='zh')=>{globalThis.location=new URL('https://imdember.com/?lang='+lang);return renderToStaticMarkup(h(LanguageProvider,null,h(GoldClaimsView,{read,busy:null,notice:null,open:true,onOpen(){},onClaim(){},onCheck(){},...patch})));};
+ 
+ test('each programme has its own button, and it names the GOLD the press will credit',()=>{
+@@ -19,12 +19,20 @@ test('each programme has its own button, and it names the GOLD the press will cr
+  assert.match(page,/#40 超過 24 小時沒上線/);assert.match(page,/#41 還沒登記成 IMD agent/);assert.match(page,/#42 還沒在你名下上線過/);
+  assert.match(page,/每隻 NFT 只能領一次，換了主人也不能再領/);assert.equal(page.match(/class="primary"/g).length,2);
+ });
++test('six programmes: each names its NFTs and its amount, and one with nothing for this wallet is left out',()=>{
++ const rest={'clonex':ok({claimable:[418,9653]}),'azuki-spirit':ok({claimable:[7]}),'azuki-rare':ok({claimable:[8]}),'azuki':ok({claimable:[1,2,3]})},read=views(ok(),ok(),rest),zh=html(read),en=html(read,{},'en');
++ for(const want of [/CloneX · 其他/,/領取 1,000 GOLD（2 隻）/,/Azuki · 靈體（Spirit）/,/每隻 2,000 GOLD/,/領取 2,000 GOLD（1 隻）/,/Azuki · 有 Special 或金色特徵/,/Azuki · 其他/,/每隻 500 GOLD/,/領取 1,500 GOLD（3 隻）/])assert.match(zh,want);
++ assert.equal(zh.match(/class="gold-claim"/g).length,4);assert.doesNotMatch(zh,/IMD active agent|MURAKAMI/);assert.equal(claimableGold(read),5500);
++ assert.match(en,/Azuki · Special or golden trait/);assert.match(en,/Claim 1,500 GOLD \(3 Azuki\)/);assert.match(en,/Claim 1,000 GOLD \(2 CloneX\)/);assert.doesNotMatch(en,/[\u4e00-\u9fff]/);
++ for(const kept of [{state:'unavailable'},ok({complete:false}),ok({used:[9]}),ok({waiting:[{id:1,reason:'not-seen'}]})])assert.match(html(views(kept,ok(),rest)),/IMD active agent/,'unknown, unfinished, used or waiting is never left out');
++ const none=html(views());assert.equal(none.match(/class="gold-claim"/g).length,6,'a wallet with nothing sees every programme');assert.match(none,/這個錢包沒有靈體 Azuki/);
++});
+ test('English says the same',()=>{
+  const page=html(views(ok({claimable:[3],waiting:[{id:40,reason:'offline-24h'}]}),ok({claimable:[1,2]})),{},'en');
+  assert.match(page,/GOLD for NFT holders/);assert.match(page,/Claim 2,000 GOLD \(1 seat\)/);assert.match(page,/Claim 2,000 GOLD \(2 CloneX\)/);assert.match(page,/#40 offline for more than 24 hours/);assert.doesNotMatch(page,/[\u4e00-\u9fff]/);
+ });
+ test('nothing to claim shows a reason and no button; a closed feature shows nothing at all',()=>{
+- const none=html(views(ok(),ok({used:[5]})));assert.doesNotMatch(none,/class="primary"/);assert.match(none,/目前沒有可以領的席位/);assert.match(none,/可以領的都已經領過了/);
++ const none=html(views(ok(),ok({used:[5]})));assert.doesNotMatch(none,/class="primary"/);assert.match(none,/可以領的都已經領過了/);assert.match(html(views()),/目前沒有可以領的席位/);
+  assert.match(html(views()),/這個錢包沒有 MURAKAMI DRIP 的 CloneX/);assert.equal(html({kind:'closed'}),'');assert.equal(html(null),'','nothing before the answer either: a closed feature must not flash');
+ });
+ test('the one-line summary says how much can be claimed, or that it is not known',()=>{
+@@ -53,7 +61,7 @@ test('the client reads only whole answers and names only a programme',async()=>{
+  const view=ok({claimable:[1],waiting:[{id:2,reason:'not-seen'}]}),json=(b,status=200)=>async()=>Response.json(b,{status});
+  assert.deepEqual(parseClaimView(view),view);assert.deepEqual(parseClaimView({state:'unavailable'}),{state:'unavailable'});
+  for(const bad of [null,{},{...view,claimable:['1']},{...view,claimable:[-1]},{...view,complete:1},{...view,waiting:[{id:2,reason:'x'}]},{...view,state:'x'}])assert.equal(parseClaimView(bad),null,JSON.stringify(bad));
+- assert.deepEqual(await fetchGoldClaims(json({programs:{'imd-agent':view,'clonex-drip':ok()}})),views(view));
++ assert.deepEqual(await fetchGoldClaims(json({programs:views(view).views})),views(view));
+  assert.deepEqual(await fetchGoldClaims(json({error:'NOT_FOUND'},404)),{kind:'closed'});assert.deepEqual(await fetchGoldClaims(json({programs:{'imd-agent':view}})),{kind:'failed',code:'UNKNOWN'});
+  assert.deepEqual(await fetchGoldClaims(json({error:'AUTH_REQUIRED'},401)),{kind:'failed',code:'AUTH_REQUIRED'});assert.deepEqual(await fetchGoldClaims(async()=>{throw Error('x');}),{kind:'failed',code:'NO_ANSWER'});
+  let sent;const good={program:'imd-agent',claimed:{tokens:1,gold:2000},view};
+diff --git a/tests/gold-claims.test.mjs b/tests/gold-claims.test.mjs
+index 1fa7a27..e0e5011 100644
+--- a/tests/gold-claims.test.mjs
++++ b/tests/gold-claims.test.mjs
+@@ -4,28 +4,31 @@ import {readFileSync} from 'node:fs';
+ import {createHash} from 'node:crypto';
+ import {fixture,W,B,NOW,H} from './world-gold-audit5-fixture.mjs';
+ import {openD1,migrationFiles} from './d1-sqlite.mjs';
+-import {claimsChain,v1,v2,SEATS,CLONEX,NONE,SOME_RIGHTS} from './gold-claims-chain.mjs';
++import {claimsChain,v1,v2,SEATS,CLONEX,AZUKI,NONE,SOME_RIGHTS} from './gold-claims-chain.mjs';
+ import {fakeChain,fakeImd,setup as worldSetup,START} from './wallet-harness.mjs';
+ import {SESSION_COOKIE,sha256} from '../server/auth.ts';
+ import {LimiterMissing} from '../server/world-api.ts';
+ import {OwnershipUnavailable} from '../server/ownership.ts';
+ import {CLONES_MAX,CLONES_PAGE,GOLD_CLAIMS_BUDGET,GOLD_CLAIM_WRITE_BUDGET,GOLD_CLAIMS_PATH,VAULTS_MAX,creditGoldClaim,goldClaimsReady,handleGoldClaims} from '../server/gold-claims.ts';
+ import {CLONEX_DRIP_IDS,isCloneXDrip} from '../server/clonex-drip.ts';
++import {AZUKI_RARE_IDS,AZUKI_SPIRIT_IDS,azukiTier} from '../server/azuki-tiers.ts';
++import {readHeldScan} from '../server/held-scan.ts';
+ import {GOLD_CLAIM_PROGRAMS,goldClaimProgram} from '../src/shared/goldClaims.ts';
+ import {SEAT_COLLECTION} from '../src/world/market.ts';
+ import {createWorker} from '../worker/app.ts';
+ 
+ const ORIGIN='https://imdember.com',TOKEN='t'.repeat(43),TOKEN_B='u'.repeat(43),VAULT='0x'+'d'.repeat(40),VAULT2='0x'+'e'.repeat(40),OTHER='0x'+'c'.repeat(40);
+ const [D1,D2,D3,D4,D5]=CLONEX_DRIP_IDS,PLAIN=Array.from({length:19764},(_,i)=>i+1).filter(id=>!isCloneXDrip(id));
++const [S1,S2]=AZUKI_SPIRIT_IDS,[R1,R2]=AZUKI_RARE_IDS,AZ=Array.from({length:10000},(_,i)=>i).filter(id=>azukiTier(id)==='azuki');
+ const seat=(tokenId,counts=true,reason='offline-24h')=>({tokenId:String(tokenId),agentId:'a'+tokenId,online:counts,lastOnlineAt:NOW,counts,...counts?{}:{reason}});
+ const count=(f,table)=>f.db.raw.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n;
+ const book=(f,wallet=W)=>f.db.raw.prepare('SELECT balance FROM economy_gold_accounts WHERE wallet=?').get(wallet)?.balance??0;
+ /** The handler over the real migrations. `seats[wallet]`: that wallet's household as server/ownership.ts would give it. */
+-async function setup(t,{clones={},owners={},seats={}}={}){
++async function setup(t,{clones={},azukis={},owners={},seats={}}={}){
+  const f=await fixture();t.after(f.close);
+  const session=async(token,wallet,patch={})=>f.db.raw.prepare('INSERT INTO sessions(token_hash,address,chain_id,created_at,expires_at,nonce,wallet_type,verification_method) VALUES(?,?,1,?,?,?,?,?)').run(await sha256(token),wallet,NOW-1,NOW+3600000,'claim-'+token[0],patch.type??'EOA',patch.method??'ECDSA');
+  await session(TOKEN,W);await session(TOKEN_B,B);
+- const c=claimsChain({clones,seats:owners}),state={now:NOW,allow:undefined,config:f.config,recheck:undefined,homeFails:false,homeAsked:[],db:f.db};
++ const c=claimsChain({clones,azukis,seats:owners}),state={now:NOW,allow:undefined,config:f.config,recheck:undefined,homeFails:false,homeAsked:[],db:f.db};
+  const home=async (wallet,claim)=>{state.homeAsked.push(claim);if(state.homeFails)throw new OwnershipUnavailable();return {address:wallet,seats:seats[wallet]??[],eligible:0,size:null,block:1,checkedAt:state.now,presence:'fresh',...state.recheck?{recheck:state.recheck}:{}};};
+  const call=async({method='GET',cookie=TOKEN,origin=ORIGIN,body,type='application/json',path=GOLD_CLAIMS_PATH}={})=>{
+   const headers={...cookie?{cookie:SESSION_COOKIE+'='+cookie}:{},...origin?{origin}:{},...body===undefined?{}:{'content-type':type}};
+@@ -36,11 +39,13 @@ async function setup(t,{clones={},owners={},seats={}}={}){
+ }
+ 
+ test('the programmes are the owner’s decision, and the database holds the same ones',()=>{
+- assert.deepEqual(GOLD_CLAIM_PROGRAMS.map(p=>[p.id,p.gold]),[['imd-agent',2000],['clonex-drip',1000]]);
++ assert.deepEqual(GOLD_CLAIM_PROGRAMS.map(p=>[p.id,p.gold]),[['imd-agent',2000],['clonex-drip',1000],['clonex',500],['azuki-spirit',2000],['azuki-rare',1000],['azuki',500]]);
+  assert.equal(GOLD_CLAIM_PROGRAMS[0].contract,SEAT_COLLECTION);assert.equal(GOLD_CLAIM_PROGRAMS[1].contract,'0x49cF6f5d44E70224e2E23fDcdd2C053F30aDA28B'.toLowerCase());
+- const db=openD1(),rows=db.raw.prepare('SELECT program id,contract,gold,first_token firstToken,last_token lastToken,max_tokens maxTokens FROM world_gold_claim_programs ORDER BY gold DESC').all().map(r=>({...r}));db.raw.close();
+- assert.deepEqual(rows,GOLD_CLAIM_PROGRAMS.map(p=>({...p})));
+- assert.equal(rows.reduce((n,r)=>n+r.gold*r.maxTokens,0),7_052_000);
++ assert.ok(GOLD_CLAIM_PROGRAMS.slice(3).every(p=>p.contract==='0xED5AF388653567Af2F388E6224dC7C4b3241C544'.toLowerCase()));assert.equal(goldClaimProgram('clonex').contract,CLONEX);
++ const db=openD1(),rows=db.raw.prepare('SELECT program id,contract,gold,first_token firstToken,last_token lastToken,max_tokens maxTokens FROM world_gold_claim_programs ').all().map(r=>({...r}));db.raw.close();
++ const byId=list=>[...list].sort((a,b)=>a.id<b.id?-1:1);assert.deepEqual(byId(rows),byId(GOLD_CLAIM_PROGRAMS.map(p=>({...p}))));
++ assert.equal(rows.reduce((n,r)=>n+r.gold*r.maxTokens,0),20_982_000);
++ assert.equal(rows.filter(r=>r.contract===CLONEX).reduce((n,r)=>n+r.maxTokens,0),19764);assert.equal(rows.filter(r=>r.contract===AZUKI).reduce((n,r)=>n+r.maxTokens,0),10000,'every NFT of a collection has exactly one place');
+  assert.equal(goldClaimProgram('imd-agent').id,'imd-agent');assert.equal(goldClaimProgram('x'),undefined);
+ });
+ test('the MURAKAMI DRIP list is the checked one',()=>{
+@@ -50,6 +55,19 @@ test('the MURAKAMI DRIP list is the checked one',()=>{
+  // Read on Arweave by hand: tokens 1 and 2 have the trait; 418, 9653, 12902 and 19764 do not.
+  for(const id of [1,2])assert.ok(isCloneXDrip(id));for(const id of [0,418,9653,12902,19764,19765])assert.ok(!isCloneXDrip(id));
+ });
++test('the Azuki lists are the checked ones, and each Azuki has one tier',()=>{
++ const hash=l=>createHash('sha256').update(l.join(',')).digest('hex');
++ assert.deepEqual([AZUKI_SPIRIT_IDS.length,AZUKI_RARE_IDS.length,AZ.length],[97,857,9046]);assert.deepEqual([97,857,9046],['azuki-spirit','azuki-rare','azuki'].map(id=>goldClaimProgram(id).maxTokens));
++ for(const l of [AZUKI_SPIRIT_IDS,AZUKI_RARE_IDS])assert.ok(l.every((id,i)=>Number.isSafeInteger(id)&&id>=0&&id<=9999&&(i===0||id>l[i-1])),'in order, in range');
++ assert.ok(AZUKI_RARE_IDS.every(id=>!AZUKI_SPIRIT_IDS.includes(id)),'a Spirit is only a Spirit');
++ assert.equal(hash(AZUKI_SPIRIT_IDS),'d83f1f2500535766994025bfa3704380c716b9dfa25d2304bff1d939675d7934');assert.equal(hash(AZUKI_RARE_IDS),'22ddde495979a08ad62b89f204fb413306c5dd3dcd09b2f4dcf8f539246fb067');
++});
++test('only a whole, ordered answer of the scan is read',()=>{
++ const w=(i,id)=>(BigInt(i)<<32n|BigInt(id)).toString(16).padStart(64,'0'),read=(...x)=>readHeldScan('0x'+x.join(''),10,19,2);
++ assert.deepEqual(read(),[]);assert.deepEqual(read(w(1,10),w(0,19)),[{holder:1,id:10},{holder:0,id:19}]);
++ for(const bad of [[w(0,9)],[w(0,20)],[w(2,10)],[w(0,12),w(0,12)],[w(0,12),w(0,11)],['f'+w(0,12).slice(1)],[w(0,12),'ab']])assert.equal(read(...bad),null,JSON.stringify(bad));
++ for(const bad of [undefined,null,'',5,'0x'+w(0,10).repeat(11)])assert.equal(readHeldScan(bad,10,19,2),null);
++});
+ test('only a signed-in wallet is answered, and only this site may claim',async t=>{
+  const f=await setup(t,{clones:{[D1]:W}});
+  assert.equal(await f.call({path:'/api/world/gold-claims/x'}),null);
+@@ -82,7 +100,7 @@ test('a claim reads ownerOf again: a seat sold since the household was proved is
+  assert.deepEqual((await f.claim('imd-agent',{cookie:TOKEN_B})).body.claimed,{tokens:1,gold:2000},'its new owner still can');
+  assert.deepEqual([book(f),book(f,B)],[2000,2000]);
+ });
+-test('CloneX: 1,000 GOLD for each MURAKAMI DRIP, nothing for the others, and never twice after a sale',async t=>{
++test('CloneX: 1,000 GOLD for each MURAKAMI DRIP, 500 by a claim of their own for the others, and never twice after a sale',async t=>{
+  const f=await setup(t,{clones:{[D1]:W,[D2]:W,[PLAIN[0]]:W,[D3]:B}});
+  assert.deepEqual((await f.call()).body.programs['clonex-drip'],{state:'ok',complete:true,claimable:[D1,D2],used:[],waiting:[]});
+  assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:2,gold:2000});assert.equal(book(f),2000);
+@@ -91,6 +109,53 @@ test('CloneX: 1,000 GOLD for each MURAKAMI DRIP, nothing for the others, and nev
+  assert.deepEqual(after.body.claimed,{tokens:1,gold:1000});assert.deepEqual(after.body.view.used,[D1,D3]);assert.equal(book(f,B),1000);
+  assert.deepEqual(f.db.raw.prepare('SELECT token_id id,holder FROM world_gold_claim_tokens ORDER BY token_id').all().map(r=>[r.id,r.holder]),[[D1,W],[D2,W],[D3,B]]);
+ });
++test('every NFT is paid by one programme only, at the amount of its own',async t=>{
++ const f=await setup(t,{clones:{[D1]:W,[PLAIN[0]]:W,[PLAIN[1]]:W},azukis:{[S1]:W,[R1]:W,[R2]:W,[AZ[0]]:W,[AZ[1]]:W,[AZ[2]]:W,[S2]:B}});
++ const v=(await f.call()).body.programs;assert.deepEqual(Object.fromEntries(Object.entries(v).map(([k,x])=>[k,x.claimable])),{'imd-agent':[],'clonex-drip':[D1],'clonex':[PLAIN[0],PLAIN[1]],'azuki-spirit':[S1],'azuki-rare':[R1,R2],'azuki':[AZ[0],AZ[1],AZ[2]]});assert.equal(book(f),0);
++ let sum=0;for(const [program,tokens,gold] of [['clonex',2,1000],['azuki-spirit',1,2000],['azuki-rare',2,2000],['azuki',3,1500],['clonex-drip',1,1000]]){assert.deepEqual((await f.claim(program)).body.claimed,{tokens,gold},program);sum+=gold;assert.equal(book(f),sum);assert.deepEqual((await f.claim(program)).body.claimed,{tokens:0,gold:0},program+' again');}
++ // Even if the application named an NFT under another programme, the database has it as used, in either order.
++ const hash=await sha256(TOKEN),pay=(program,id)=>creditGoldClaim(f.db,{program:goldClaimProgram(program),wallet:W,tokens:new Map([[id,W]]),tokenHash:hash,config:f.config,nowMs:NOW});
++ for(const [p,id] of [['clonex',D1],['clonex-drip',PLAIN[0]],['azuki',S1],['azuki-spirit',R1],['azuki-rare',AZ[0]]])assert.deepEqual(await pay(p,id),{tokens:0,gold:0},p);assert.equal(book(f),sum);
++ f.chain.azukis[S1]=B;const sold=(await f.claim('azuki-spirit',{cookie:TOKEN_B})).body;assert.deepEqual([sold.claimed,sold.view.used],[{tokens:1,gold:2000},[S1,S2].sort((a,b)=>a-b)],'sold after a claim: used');
++});
++test('an id the programmes do not know is left out and does not stop the others',async t=>{
++ const f=await setup(t,{clones:{[PLAIN[0]]:W,19765:W}});assert.deepEqual((await f.call()).body.programs.clonex.claimable,[PLAIN[0]]);assert.deepEqual((await f.claim('clonex')).body.claimed,{tokens:1,gold:500});
++});
++test('Azuki is looked for in pages at the block of the balances, and only for wallets that hold some',async t=>{
++ const f=await setup(t,{azukis:{0:W,1999:W,2000:VAULT,9999:W,[AZ[5]]:OTHER}});f.chain.v2={[W]:[v2(W,VAULT),v2(W,VAULT2)]};
++ const all=v=>['azuki-spirit','azuki-rare','azuki'].flatMap(p=>v[p].claimable).sort((a,b)=>a-b);assert.deepEqual(all((await f.call()).body.programs),[0,1999,2000,9999]);
++ const mine=f.chain.scans.filter(s=>s.holders.includes(W)),theirs=f.chain.scans.filter(s=>!s.holders.includes(W));
++ for(const s of [mine,theirs])assert.deepEqual(s.map(p=>[p.first,p.last]).sort((a,b)=>a[0]-b[0]),[[0,1999],[2000,3999],[4000,5999],[6000,7999],[8000,9999]]);
++ assert.ok(f.chain.scans.every(s=>BigInt(s.block)===f.chain.block));assert.ok(theirs.every(s=>s.holders.length===1&&s.holders[0]===VAULT),'an empty vault is not looked for');
++ const none=await setup(t,{clones:{[D1]:W}});await none.call();assert.equal(none.chain.scans.length,0,'no Azuki, no scan');
++ const registry=none.chain.asked.filter(a=>a.registry).length,one=await setup(t,{clones:{[D1]:W}});await one.claim('clonex');assert.equal(registry,one.chain.asked.filter(a=>a.registry).length,'the delegate lists are read once for both collections');
++});
++test('an Azuki scan that fails, or finds more or fewer than the balance, is "unavailable" and credits nothing',async t=>{
++ for(const scan of ['http','error','empty','short','twice','stranger','odd']){
++  const f=await setup(t,{clones:{[D1]:W},azukis:{[AZ[0]]:W,[AZ[1]]:W}});f.chain.scan=scan;const v=(await f.call()).body.programs;
++  assert.deepEqual(['azuki-spirit','azuki-rare','azuki','clonex-drip'].map(p=>v[p].state),['unavailable','unavailable','unavailable','ok'],scan);
++  const r=await f.claim('azuki');assert.deepEqual([r.status,r.body.error,book(f),count(f,'world_gold_claim_tokens')],[503,'OWNERSHIP_UNAVAILABLE',0,0],scan);
++  f.chain.scan='ok';assert.deepEqual((await f.claim('azuki')).body.claimed,{tokens:2,gold:1000},scan);
++ }
++ // A vault's scan that fails does not stop the wallet's own claim: the answer is only marked not complete.
++ const f=await setup(t,{azukis:{[AZ[0]]:W,[AZ[1]]:VAULT}});f.chain.v2={[W]:[v2(W,VAULT)]};const real=f.chain.fetch;f.chain.fetch=async(u,i)=>i.body.includes(VAULT.slice(2))&&!JSON.parse(i.body).params[0].to?new Response('no',{status:500}):real(u,i);
++ const r=await f.claim('azuki');assert.deepEqual([r.body.claimed,r.body.view.complete],[{tokens:1,gold:500},false]);
++});
++test('a vault’s Azuki: the whole wallet, the Azuki contract or one token, and not a delegation made for CloneX',async t=>{
++ const f=await setup(t,{clones:{[PLAIN[0]]:VAULT},azukis:{[AZ[0]]:W,[AZ[1]]:VAULT,[AZ[2]]:VAULT}});
++ for(const [name,list,azuki,clonex] of [['whole',[v2(W,VAULT)],[AZ[0],AZ[1],AZ[2]],[PLAIN[0]]],['Azuki',[v2(W,VAULT,{type_:2,contract_:AZUKI})],[AZ[0],AZ[1],AZ[2]],[]],['CloneX',[v2(W,VAULT,{type_:2,contract_:CLONEX})],[AZ[0]],[PLAIN[0]]],['one',[v2(W,VAULT,{type_:3,contract_:AZUKI,tokenId:BigInt(AZ[2])})],[AZ[0],AZ[2]],[]],['one, out of range',[v2(W,VAULT,{type_:3,contract_:AZUKI,tokenId:10000n})],[AZ[0]],[]]]){
++  f.chain.v2={[W]:list};const v=(await f.call()).body.programs;assert.deepEqual([v.azuki.claimable,v.clonex.claimable],[azuki,clonex],name);}
++});
++test('a database without migrations/0034, or with one programme changed, is not served',async t=>{
++ const before=openD1(migrationFiles().filter(n=>Number(n.slice(0,4))<34));t.after(()=>before.raw.close());assert.equal(await goldClaimsReady(before),false);
++ const old=before.raw.prepare("SELECT sql FROM sqlite_master WHERE name='world_gold_claim_programs_no_insert'").get().sql,f=await setup(t),raw=f.db.raw;
++ assert.equal(raw.prepare("SELECT sql FROM sqlite_master WHERE name='world_gold_claim_programs_no_insert'").get().sql,old,'the rule 0034 lifts is put back as it was');
++ const lifted=(name,change)=>{const sql=raw.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(name).sql;raw.exec('DROP TRIGGER '+name);raw.exec(change);raw.exec(sql);};
++ const update=raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='world_gold_claim_programs' AND sql LIKE '%BEFORE UPDATE%'").get().name;
++ lifted(update,"UPDATE world_gold_claim_programs SET gold=501 WHERE program='azuki'");assert.equal(await goldClaimsReady(f.db),false);
++ lifted(update,"UPDATE world_gold_claim_programs SET gold=500 WHERE program='azuki'");assert.equal(await goldClaimsReady(f.db),true);
++ lifted('world_gold_claim_programs_no_insert',`INSERT INTO world_gold_claim_programs VALUES('extra','${OTHER}',1,0,1,1)`);assert.equal(await goldClaimsReady(f.db),false,'a programme the code does not know');
++});
+ test('a vault’s CloneX can be claimed by the wallet it delegated to',async t=>{
+  const f=await setup(t,{clones:{[D1]:W,[D2]:VAULT,[D3]:VAULT,[D4]:VAULT2}}),mine=async()=>(await f.call()).body.programs['clonex-drip'];
+  const cases=[
+@@ -128,9 +193,9 @@ test('Swarm 938cc3d8 finding 6: delegations sent to a delegate in one registry d
+ });
+ test('large holders are read in pages at one block; past the limits the answer says it is not complete',async t=>{
+  const f=await setup(t),fill=(n,owner)=>Object.fromEntries(CLONEX_DRIP_IDS.slice(0,n).map(id=>[id,owner]));
+- f.chain.clones=fill(CLONES_PAGE*2+7,W);
+- const whole=(await f.call()).body.programs['clonex-drip'];assert.deepEqual([whole.complete,whole.claimable.length],[true,CLONES_PAGE*2+7]);
+- const pages=f.chain.asked.filter(a=>!a.registry&&a.block!=='latest');assert.deepEqual(pages.map(p=>p.targets.length),[CLONES_PAGE,CLONES_PAGE,7]);assert.ok(pages.every(p=>BigInt(p.block)===f.chain.block));
++ f.chain.clones=fill(CLONES_PAGE+7,W);
++ const whole=(await f.call()).body.programs['clonex-drip'];assert.deepEqual([whole.complete,whole.claimable.length],[true,CLONES_PAGE+7]);
++ const pages=f.chain.asked.filter(a=>!a.registry&&a.block!=='latest');assert.deepEqual(pages.map(p=>p.targets.length),[CLONES_PAGE,7]);assert.ok(pages.every(p=>BigInt(p.block)===f.chain.block));
+  f.chain.clones=fill(CLONES_MAX,W);assert.equal((await f.call()).body.programs['clonex-drip'].complete,true);
+  f.chain.clones=fill(CLONES_MAX+1,W);const cut=(await f.claim('clonex-drip')).body;assert.deepEqual([cut.view.complete,cut.claimed.tokens],[false,CLONES_MAX]);
+  const many=Array.from({length:VAULTS_MAX+1},(_,i)=>'0x'+(i+1).toString(16).padStart(40,'0'));f.chain.clones={[D5]:many[0]};f.chain.v2={[W]:many.map(v=>v2(W,v))};
+@@ -187,10 +252,10 @@ test('a contract wallet is refused before anything is read or used up, and an or
+ test('reads are limited: the client, then the wallet’s own share, then the budget all wallets share',async t=>{
+  const f=await setup(t,{clones:{[D1]:W}}),asked=[];let refuse=null;f.state.allow=async(scope,key)=>{asked.push(scope+' '+key);return key!==refuse;};
+  assert.equal((await f.claim('clonex-drip')).status,200);assert.deepEqual(asked,['home gold-claims-write:ip:1','home '+GOLD_CLAIM_WRITE_BUDGET+':'+W,'code '+GOLD_CLAIM_WRITE_BUDGET]);
+- asked.length=0;assert.equal((await f.call()).status,200);assert.deepEqual(asked,['home gold-claims:ip:1','home '+GOLD_CLAIMS_BUDGET+':'+W,'code '+GOLD_CLAIMS_BUDGET],'one unit for a look at both programmes');
++ asked.length=0;assert.equal((await f.call()).status,200);assert.deepEqual(asked,['home gold-claims:ip:1','home '+GOLD_CLAIMS_BUDGET+':'+W,'code '+GOLD_CLAIMS_BUDGET],'one unit for a look at every programme');
+  const reads=f.chain.asked.length;
+  refuse='gold-claims-write:ip:1';assert.equal((await f.claim('clonex-drip')).status,429);refuse='gold-claims:ip:1';assert.equal((await f.call()).status,429);
+- const closed={'imd-agent':{state:'unavailable'},'clonex-drip':{state:'unavailable'}};
++ const closed=Object.fromEntries(GOLD_CLAIM_PROGRAMS.map(p=>[p.id,{state:'unavailable'}]));
+  refuse=GOLD_CLAIM_WRITE_BUDGET+':'+W;assert.equal((await f.claim('clonex-drip')).status,503);refuse=GOLD_CLAIMS_BUDGET+':'+W;assert.deepEqual((await f.call()).body.programs,closed);
+  refuse=GOLD_CLAIM_WRITE_BUDGET;assert.deepEqual([(await f.claim('clonex-drip')).status,(await f.claim('clonex-drip')).body.error],[503,'OWNERSHIP_UNAVAILABLE']);
+  refuse=GOLD_CLAIMS_BUDGET;assert.deepEqual((await f.call()).body.programs,closed);
+@@ -210,6 +275,39 @@ test('wallets that only look cannot stop another wallet’s claim',async t=>{
+  assert.equal((await f.call()).body.programs['clonex-drip'].state,'unavailable','the budget for looking is spent');
+  assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:1,gold:1000});
+ });
++test('Swarm 42b22f94 finding 2: migrations/0034 applied twice, or stopped anywhere and applied again, never leaves the programmes open',async t=>{
++ const sql=readFileSync(new URL('../migrations/0034_gold_claim_programs.sql',import.meta.url),'utf8'),steps=sql.replace(/^--.*$/gm,'').split(/;\s*\n(?!BEGIN)/).map(s=>s.trim()).filter(Boolean);assert.equal(steps.length,5);
++ const closed=(raw,at)=>{for(const q of ["INSERT INTO world_gold_claim_programs VALUES('azuki-x','"+AZUKI+"',1000000,0,9999,10000)","INSERT OR REPLACE INTO world_gold_claim_programs VALUES('imd-agent','"+SEATS+"',9,0,1999,2000)","INSERT OR REPLACE INTO world_gold_claim_programs VALUES('clonex-drip','"+CLONEX+"',9,1,19764,3052)",
++  "UPDATE world_gold_claim_programs SET gold=9","DELETE FROM world_gold_claim_programs",...raw.prepare("SELECT 1 FROM world_gold_claim_programs WHERE program='azuki'").get()?["INSERT OR REPLACE INTO world_gold_claim_programs VALUES('azuki','"+AZUKI+"',50000,0,9999,9046)"]:[]])assert.throws(()=>raw.exec(q),/IMMUTABLE_CLAIM_PROGRAM/,at+': '+q);};
++ for(let stop=0;stop<=steps.length;stop++){
++  const db=openD1(migrationFiles().filter(n=>Number(n.slice(0,4))<34));t.after(()=>db.raw.close());
++  for(const s of steps.slice(0,stop))db.raw.exec(s+';');closed(db.raw,'stopped after '+stop);
++  for(let again=0;again<3;again++){db.raw.exec(sql);assert.equal(await goldClaimsReady(db),true);closed(db.raw,'stopped after '+stop+', applied again');}
++  assert.deepEqual(db.raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='world_gold_claim_programs' ORDER BY name").all().map(r=>r.name),['delete','insert','update'].map(x=>'world_gold_claim_programs_no_'+x));
++ }
++});
++test('Swarm 42b22f94 finding 2: a programme rule made again with less in it keeps the routes closed',async t=>{
++ const f=await setup(t),raw=f.db.raw;for(const event of ['update','delete','insert']){
++  const name='world_gold_claim_programs_no_'+event,sql=raw.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(name).sql,weak=sql.replace(' BEGIN'," WHEN 1=0 BEGIN");assert.notEqual(weak,sql);
++  raw.exec('DROP TRIGGER '+name);raw.exec(weak);assert.equal(await goldClaimsReady(f.db),false,name);raw.exec('DROP TRIGGER '+name);raw.exec(sql);assert.equal(await goldClaimsReady(f.db),true);}
++});
++// Swarm 42b22f94 finding 1. The chain's answers are kept from one look and given again, so the fake chain's own work is not
++// counted; what is measured is the whole request, on this computer's processor and not Cloudflare's.
++test('Swarm 42b22f94 finding 1: a look and a claim at the code’s own limits cost well under the Worker’s CPU a request',async t=>{
++ const cpu=Number(/"cpu_ms"\s*:\s*(\d+)/.exec(readFileSync(new URL('../wrangler.jsonc',import.meta.url),'utf8'))[1]);assert.equal(cpu,50);
++ const vaults=Array.from({length:VAULTS_MAX},(_,i)=>'0x'+(i+4097).toString(16).padStart(40,'0')),clones={},azukis={};
++ for(let i=0;i<CLONES_MAX;i++){clones[1+i*7]=W;azukis[i*4]=W;}
++ vaults.forEach((v,k)=>{const each=CLONES_MAX/VAULTS_MAX;for(let j=0;j<each;j++){clones[10000+k*each+j]=v;azukis[5001+(k*each+j)*4]=v;}});
++ const f=await setup(t,{clones,azukis}),plain=f.chain.fetch,kept=new Map();f.chain.v2={[W]:vaults.map(v=>v2(W,v))};
++ f.chain.fetch=async(url,init)=>{let a=kept.get(init.body);if(a===undefined)kept.set(init.body,a=await (await plain(url,init)).text());return new Response(a);};
++ const first=(await f.call()).body.programs,sent=[...kept.keys()].reduce((n,x)=>n+x.length,0),got=[...kept.values()].reduce((n,x)=>n+x.length,0);
++ // How much is written and read decides the cost, and it does not depend on how busy this computer is.
++ assert.ok(sent<800_000&&got<700_000,sent+' sent, '+got+' read');assert.ok(f.chain.asked.filter(a=>!a.registry).reduce((n,a)=>n+a.targets.length,0)<=2*CLONES_MAX+2*(VAULTS_MAX+3));assert.ok(first.clonex.complete&&first.azuki.complete);assert.deepEqual([first.clonex.claimable.length+first['clonex-drip'].claimable.length,first.azuki.claimable.length+first['azuki-rare'].claimable.length+first['azuki-spirit'].claimable.length],[2*CLONES_MAX,2*CLONES_MAX]);
++ const cost=async run=>{let best=Infinity;for(let i=0;i<4;i++){const at=process.cpuUsage();for(let k=0;k<16;k++)await run();const used=process.cpuUsage(at);best=Math.min(best,(used.user+used.system)/16000);}return best;};
++ // Sixteen at a time, because Windows counts CPU time in steps of 15.6 ms. Less what a wallet that holds nothing costs here: the session, the database (another machine on Cloudflare) and this test's own work.
++ const none=await cost(()=>f.call({cookie:TOKEN_B})),look=await cost(()=>f.call())-none,claim=await cost(()=>f.claim('clonex'))-none;
++ t.diagnostic('more than an empty wallet: a look '+look.toFixed(1)+' ms, a claim '+claim.toFixed(1)+' ms');assert.ok(look<cpu&&claim<cpu,look+' and '+claim+' ms');
++});
+ test('without the migration, a reviewed ledger or a database the routes stay closed',async t=>{
+  const f=await setup(t,{clones:{[D1]:W}});assert.equal(await goldClaimsReady(f.db),true);
+  f.state.config=null;assert.equal((await f.claim('clonex-drip')).status,503);f.state.config=f.config;f.state.db=undefined;assert.equal((await f.call()).status,503);
+@@ -328,7 +426,7 @@ test('the Worker opens the routes only with WORLD_GOLD_CLAIMS, and uses the hous
+  const call=async(env,method='GET',body)=>worker.fetch(new Request(ORIGIN+GOLD_CLAIMS_PATH,{method,headers:{cookie:SESSION_COOKIE+'='+TOKEN,origin:ORIGIN,...body?{'content-type':'application/json'}:{}},body:body&&JSON.stringify(body)}),{...w.env,DB:f.db,...env},{waitUntil(){}});
+  for(const value of [undefined,'','1','true'])assert.equal((await call({WORLD_GOLD_CLAIMS:value})).status,404,String(value));
+  const on={WORLD_GOLD_CLAIMS:'enabled'},seen=await (await call(on)).json();
+- assert.deepEqual(seen.programs,{'imd-agent':{state:'ok',complete:true,claimable:[7],used:[],waiting:[{id:8,reason:'not-seen'}]},'clonex-drip':{state:'ok',complete:true,claimable:[D1],used:[],waiting:[]}});
++ assert.deepEqual(seen.programs,{'imd-agent':{state:'ok',complete:true,claimable:[7],used:[],waiting:[{id:8,reason:'not-seen'}]},'clonex-drip':{state:'ok',complete:true,claimable:[D1],used:[],waiting:[]},...Object.fromEntries(['clonex','azuki-spirit','azuki-rare','azuki'].map(id=>[id,{state:'ok',complete:true,claimable:[],used:[],waiting:[]}]))});
+  assert.deepEqual((await (await call(on,'POST',{program:'imd-agent'})).json()).claimed,{tokens:1,gold:2000});assert.deepEqual((await (await call(on,'POST',{program:'clonex-drip'})).json()).claimed,{tokens:1,gold:1000});assert.equal(book(f),3000);
+  f.db.raw.prepare('INSERT INTO seat_presence(token_id,owner,last_online_at,updated_at) VALUES(8,?,?,?)').run(W,now-86400000,now);
+  assert.deepEqual((await (await call(on,'POST',{program:'imd-agent'})).json()).claimed,{tokens:1,gold:2000},'seen online under this owner within 24 h');
+diff --git a/tests/held-scan.test.mjs b/tests/held-scan.test.mjs
+new file mode 100644
+index 0000000..3df9ed9
+--- /dev/null
++++ b/tests/held-scan.test.mjs
+@@ -0,0 +1,45 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {readFileSync} from 'node:fs';
++import {createHash} from 'node:crypto';
++import {encodeAbiParameters} from 'viem';
++import {HELD_SCAN_CODE,HELD_SCAN_GAS,HELD_SCAN_PAGE,heldScanData,readHeldScan} from '../server/held-scan.ts';
++import {AZUKI,HELD_SCAN_ARGS} from './gold-claims-chain.mjs';
++import {runCreation} from './mini-evm.mjs';
++// Swarm 42b22f94 finding 5: the scan's own code is run here, not a JavaScript stand-in.
++const who=n=>'0x'+BigInt(n).toString(16).padStart(40,'0'),hash=x=>createHash('sha256').update(x).digest('hex');
++/** The scan against a collection given as owner(id); undefined: ownerOf reverts. */
++function scan(owner,first,last,holders){
++ let asked=0;const r=runCreation(heldScanData(AZUKI,first,last,holders),(to,data)=>{asked++;assert.equal(to,AZUKI);assert.match(data,/^6352211e[0-9a-f]{64}$/);const o=owner(Number.parseInt(data.slice(8),16));return o?{ok:true,out:o.slice(2).padStart(64,'0')}:{ok:false,out:''};});
++ return {...r,asked,rows:r.ok?readHeldScan('0x'+r.out,first,last,holders.length):null};
++}
++test('the code is the compiled source: neither changes without the other',()=>{
++ // After a change: node tools/held-scan/build.mjs (it names the compiler and settings), then both hashes.
++ assert.equal(hash(readFileSync(new URL('../tools/held-scan/HeldScan.sol',import.meta.url),'utf8').replaceAll('\r\n','\n')),'85085aa22a4a93a0ecc6dab8d04b86d0e2b8c73c5c29869d41660a5dab2d9324');
++ assert.equal(hash(HELD_SCAN_CODE),'3efe3c99d10822227e44a2e4df323845604b6174c07ff90f357bc1cc2bbdb4e7');
++ assert.equal(Number(HELD_SCAN_GAS),2**24);assert.equal(HELD_SCAN_PAGE,2000);
++});
++test('a page’s call data is what viem writes',()=>{
++ for(const holders of [[],[who(5)],[who(5),AZUKI]])assert.equal(heldScanData(AZUKI,2000,3999,holders),HELD_SCAN_CODE+encodeAbiParameters(HELD_SCAN_ARGS,[AZUKI,2000n,3999n,holders]).slice(2));
++});
++test('the first and last id of a page, neighbours and strangers',()=>{
++ const book={9:who(7),10:who(7),11:who(8),12:who(1),19:who(9),20:who(9)},own=id=>book[id]??who(999);
++ const r=scan(own,10,19,[who(7),who(8),who(9)]);assert.deepEqual(r.rows,[{holder:0,id:10},{holder:1,id:11},{holder:2,id:19}]);assert.equal(r.asked,10);
++ assert.deepEqual(scan(own,10,19,[who(6),who(10)]).rows,[]);assert.deepEqual(scan(own,10,10,[who(7)]).rows,[{holder:0,id:10}]);assert.deepEqual(scan(own,10,19,[]).rows,[]);
++});
++test('every number of holders from 1 to 100 finds exactly theirs',()=>{
++ for(const n of [1,2,3,4,5,7,8,9,31,32,33,63,64,65,99,100]){
++  const holders=Array.from({length:n},(_,i)=>who(1000+i*3)),own=id=>who(999+(id*7)%(n*3+3)),first=300,last=300+n*3+5;
++  const want=[];for(let id=first;id<=last;id++){const holder=holders.indexOf(own(id));if(holder>=0)want.push({holder,id});}
++  assert.ok(new Set(want.map(w=>w.holder)).size===n,'all of them are met');assert.deepEqual(scan(own,first,last,holders).rows,want,n+' holders');}
++});
++test('a list out of order or with repeats can miss a token but never names a wrong holder',()=>{
++ const own=id=>who(1+id%5);for(const holders of [[who(5),who(1),who(3)],[who(2),who(2),who(4)],[who(4),who(3),who(2),who(1)]])for(const {holder,id} of scan(own,0,40,holders).rows)assert.equal(holders[holder],own(id));
++});
++test('an ownerOf that reverts, and an answer longer than a contract may be, are no answer',()=>{
++ assert.deepEqual([scan(id=>id===15?undefined:who(7),10,19,[who(7)]).ok],[false]);
++ const all=n=>scan(()=>who(7),0,n-1,[who(7)]);assert.equal(all(768).rows.length,768);assert.equal(all(769).ok,false);
++});
++test('100 holders cost about as much as one',()=>{
++ const own=()=>who(5),steps=n=>scan(own,0,499,Array.from({length:n},(_,i)=>who(1000+i))).steps;const one=steps(1),many=steps(100);assert.ok(many<one*2.5,one+' and '+many+' steps');
++});
+diff --git a/tests/mini-evm.mjs b/tests/mini-evm.mjs
+new file mode 100644
+index 0000000..815a193
+--- /dev/null
++++ b/tests/mini-evm.mjs
+@@ -0,0 +1,32 @@
++// Just enough of the EVM to run tools/held-scan's creation code in a test: the instructions that code has, and a staticcall
++// answered by `call(to,data)` ({ok,out}, hex without 0x). An instruction it does not know is an error, never a guess.
++const M=(1n<<256n)-1n,bytes=h=>Uint8Array.from(h.match(/../g)??[],x=>Number.parseInt(x,16)),hex=u=>Buffer.from(u).toString('hex');
++const signed=x=>x>>255n?x-M-1n:x;
++/** {ok,out,steps}: what the creation code returns (as hex) or reverts with. A contract over 24,576 bytes is refused, as on chain. */
++export function runCreation(codeHex,call){
++ const code=bytes(codeHex.replace(/^0x/,'')),st=[];let mem=new Uint8Array(1<<16),ret=new Uint8Array(0),pc=0,steps=0;
++ const pop=()=>{if(!st.length)throw Error('stack');return st.pop();},push=v=>st.push(BigInt.asUintN(256,v)),flag=b=>st.push(b?1n:0n);
++ const at=(p,n)=>{const e=Number(p)+Number(n);if(e>1<<24)throw Error('memory');if(e>mem.length){const m=new Uint8Array(Math.max(e,mem.length*2));m.set(mem);mem=m;}return Number(p);};
++ const copy=(from)=>{const d=pop(),s=Number(pop()),n=Number(pop());const o=at(d,n);for(let i=0;i<n;i++)mem[o+i]=from[s+i]??0;};
++ const read=(p,n)=>{const o=at(p,n);return mem.slice(o,o+Number(n));},word=u=>BigInt('0x'+(hex(u)||'0'));
++ const jump=to=>{if(code[Number(to)]!==0x5b)throw Error('jump');pc=Number(to);};
++ for(;;){
++  const op=code[pc++]??0;steps++;if(steps>2e7)throw Error('too long');
++  if(op===0x5f){st.push(0n);continue;}
++  if(op>=0x60&&op<=0x7f){const n=op-0x5f;st.push(word(code.slice(pc,pc+n)));pc+=n;continue;}
++  if(op>=0x80&&op<=0x8f){st.push(st[st.length-1-(op-0x80)]);continue;}
++  if(op>=0x90&&op<=0x9f){const a=st.length-1,b=a-(op-0x8f);[st[a],st[b]]=[st[b],st[a]];continue;}
++  switch(op){
++   case 0x01:push(pop()+pop());break;case 0x02:push(pop()*pop());break;case 0x03:{const a=pop();push(a-pop());break;}case 0x04:{const a=pop(),b=pop();push(b?a/b:0n);break;}
++   case 0x10:{const a=pop();flag(a<pop());break;}case 0x11:{const a=pop();flag(a>pop());break;}case 0x12:{const a=signed(pop());flag(a<signed(pop()));break;}case 0x13:{const a=signed(pop());flag(a>signed(pop()));break;}
++   case 0x14:flag(pop()===pop());break;case 0x15:flag(pop()===0n);break;case 0x16:push(pop()&pop());break;case 0x17:push(pop()|pop());break;case 0x18:push(pop()^pop());break;case 0x19:push(pop()^M);break;
++   case 0x1b:{const n=pop(),v=pop();push(n>255n?0n:v<<n);break;}case 0x1c:{const n=pop(),v=pop();push(n>255n?0n:v>>n);break;}
++   case 0x34:case 0x36:st.push(0n);break;case 0x37:copy(new Uint8Array(0));break;case 0x38:push(BigInt(code.length));break;case 0x39:copy(code);break;case 0x3d:push(BigInt(ret.length));break;case 0x3e:copy(ret);break;case 0x5a:push(1n<<40n);break;case 0x3b:pop();st.push(1n);break;
++   case 0x50:pop();break;case 0x51:push(word(read(pop(),32)));break;case 0x52:{const p=at(pop(),32);mem.set(bytes(pop().toString(16).padStart(64,'0')),p);break;}case 0x53:{const p=at(pop(),1);mem[p]=Number(pop()&255n);break;}
++   case 0x56:jump(pop());break;case 0x57:{const to=pop();if(pop())jump(to);break;}case 0x5b:break;case 0x5e:{const d=pop(),s=pop(),n=pop(),u=read(s,n);mem.set(u,at(d,n));break;}
++   case 0xfa:{pop();const to=pop(),i=pop(),n=pop(),o=pop(),m=Number(pop()),r=call('0x'+to.toString(16).padStart(40,'0'),hex(read(i,n)));ret=bytes(r.out);const p=at(o,m);mem.set(ret.slice(0,m),p);flag(r.ok);break;}
++   case 0xf3:case 0xfd:{const p=pop(),out=read(p,pop());if(op===0xf3&&out.length>24576)return {ok:false,out:'',steps};return {ok:op===0xf3,out:hex(out),steps};}
++   default:throw Error('no such instruction here: 0x'+op.toString(16)+' at '+(pc-1));
++  }
++ }
++}
+diff --git a/tests/multicall-words.test.mjs b/tests/multicall-words.test.mjs
+new file mode 100644
+index 0000000..b7eb8b0
+--- /dev/null
++++ b/tests/multicall-words.test.mjs
+@@ -0,0 +1,37 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {decodeFunctionData,decodeFunctionResult,encodeFunctionData,encodeFunctionResult,multicall3Abi} from 'viem';
++import {CALL,aggregate3Data,aggregate3Results} from '../server/multicall-words.ts';
++import {MULTICALL3} from '../server/ownership.ts';
++const A='0x'+'0a'.repeat(20),B='0xED5AF388653567Af2F388E6224dC7C4b3241C544',view=(name,inputs,output)=>({type:'function',name,stateMutability:'view',inputs:inputs.map(type=>({name:'',type})),outputs:[{name:'',type:output}]});
++const ABI=[view('getBlockNumber',[],'uint256'),view('balanceOf',['address'],'uint256'),view('ownerOf',['uint256'],'address'),view('tokenOfOwnerByIndex',['address','uint256'],'uint256')];
++const data=(functionName,args)=>encodeFunctionData({abi:ABI,functionName,args}).slice(2);
++/** Repeatable numbers below n. */
++const random=seed=>n=>{seed=(seed*1103515245+12345)%2147483648;return Math.floor(seed/2147483648*n);};
++test('each call is the one viem writes',()=>{
++ assert.equal(CALL.blockNumber(),data('getBlockNumber',[]));
++ for(const who of [A,B])for(const n of [0n,1n,255n,19764n,2n**256n-1n]){assert.equal(CALL.balanceOf(who),data('balanceOf',[who]));assert.equal(CALL.ownerOf(n),data('ownerOf',[n]));assert.equal(CALL.tokenOfOwnerByIndex(who,n),data('tokenOfOwnerByIndex',[who,n]));}
++});
++test('a batch is the one viem writes, whatever calls are in it',()=>{
++ const r=random(7),make=()=>[()=>CALL.blockNumber(),()=>CALL.balanceOf(B),()=>CALL.ownerOf(BigInt(r(1e6))),()=>CALL.tokenOfOwnerByIndex(A,BigInt(r(1e6))),()=>'ab'.repeat(r(100))][r(5)]();
++ for(const n of [0,1,2,33,300]){const calls=Array.from({length:n},()=>({target:[MULTICALL3,A,B][r(3)],allowFailure:r(2)===1,data:make()}));
++  const want=encodeFunctionData({abi:multicall3Abi,functionName:'aggregate3',args:[calls.map(c=>({target:c.target,allowFailure:c.allowFailure,callData:'0x'+c.data}))]});
++  assert.equal(aggregate3Data(calls),want,n+' calls');assert.equal(decodeFunctionData({abi:multicall3Abi,data:want}).args[0].length,n);}
++});
++const pack=rows=>encodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',result:rows});
++test('an answer is read as viem reads it',()=>{
++ const r=random(11);for(const n of [0,1,2,33,300]){
++  const rows=Array.from({length:n},()=>({success:r(4)>0,returnData:'0x'+r(256).toString(16).padStart(2,'0').repeat([0,1,31,32,33,64][r(6)])})),result=pack(rows);
++  assert.deepEqual(aggregate3Results(result,n),rows);assert.deepEqual(aggregate3Results(result,n),decodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',data:result}).map(x=>({...x})));
++  assert.equal(aggregate3Results(result,n+1),null);if(n)assert.equal(aggregate3Results(result,n-1),null);}
++});
++test('an answer that is cut, garbled or points outside itself is no answer, and never a wrong one',()=>{
++ const rows=[1n,2n,3n].map(v=>({success:true,returnData:'0x'+v.toString(16).padStart(64,'0')})),good=pack(rows),read=x=>aggregate3Results(x,3);assert.deepEqual(read(good),rows);
++ for(const bad of [undefined,null,5,{},'','0x','x',good.slice(2),good+'0',good.slice(0,-1)+'g'])assert.equal(read(bad),null,String(bad).slice(0,40));
++ for(let cut=2;cut<good.length;cut+=2)assert.equal(read(good.slice(0,cut)),null,'cut at '+cut);
++ assert.deepEqual(read(good+'00'.repeat(500)),rows,'more after the end changes nothing');
++ // Any one word replaced: either refused, or the same as viem's reading of it.
++ for(let at=2;at<good.length;at+=64)for(const word of ['f'.repeat(64),'0'.repeat(63)+'2','0'.repeat(48)+'f'.repeat(16),'8'+'0'.repeat(63)]){
++  const x=good.slice(0,at)+word+good.slice(at+64),mine=read(x);let theirs=null;try{theirs=decodeFunctionResult({abi:multicall3Abi,functionName:'aggregate3',data:x}).map(r=>({...r}));}catch{/* refused */}
++  if(mine)assert.deepEqual(mine,theirs,'word at '+at);}
++});
+diff --git a/tests/presence.test.mjs b/tests/presence.test.mjs
+index c1c795d..c6e64b1 100644
+--- a/tests/presence.test.mjs
++++ b/tests/presence.test.mjs
+@@ -16,7 +16,7 @@ const A='0x'+'a'.repeat(40),B='0x'+'b'.repeat(40);
+ const owners=map=>Object.assign(Array(2000).fill(null),map);
+ 
+ test('migrations: numbered files, applied in order, creating the tables and the sign-in budget columns and indexes',()=>{
+-  assert.deepEqual(migrationFiles(),['0001_wallet_login.sql','0002_sign_in_budgets.sql','0003_sign_in_layers.sql','0004_index_candidates.sql','0005_lanes_and_subnets.sql','0006_members.sql','0008_member_hardening.sql','0009_aimarket_bridge.sql','0010_world_economy.sql','0011_world_economy_staging.sql','0012_economy_reward_bindings.sql','0013_economy_reconciliation.sql','0014_world_gold_integration.sql','0015_world_gold_audit_hardening.sql','0016_world_gold_cross_path_guards.sql','0017_world_inventory.sql','0018_wallet_mining.sql','0019_celestao_wallet_bridge.sql','0020_celestao_checkouts.sql','0021_world_gold_fast_credit.sql','0023_celestao_annual_ziwei.sql','0024_world_gold_grants.sql','0025_squeek_store.sql','0027_world_chronicle.sql','0028_town_commons.sql','0029_house_looks.sql','0030_clonex_pods.sql','0031_world_gold_claims.sql','0032_genesis_gold_cursor.sql','0033_game_boards.sql']);
++  assert.deepEqual(migrationFiles(),['0001_wallet_login.sql','0002_sign_in_budgets.sql','0003_sign_in_layers.sql','0004_index_candidates.sql','0005_lanes_and_subnets.sql','0006_members.sql','0008_member_hardening.sql','0009_aimarket_bridge.sql','0010_world_economy.sql','0011_world_economy_staging.sql','0012_economy_reward_bindings.sql','0013_economy_reconciliation.sql','0014_world_gold_integration.sql','0015_world_gold_audit_hardening.sql','0016_world_gold_cross_path_guards.sql','0017_world_inventory.sql','0018_wallet_mining.sql','0019_celestao_wallet_bridge.sql','0020_celestao_checkouts.sql','0021_world_gold_fast_credit.sql','0023_celestao_annual_ziwei.sql','0024_world_gold_grants.sql','0025_squeek_store.sql','0027_world_chronicle.sql','0028_town_commons.sql','0029_house_looks.sql','0030_clonex_pods.sql','0031_world_gold_claims.sql','0032_genesis_gold_cursor.sql','0033_game_boards.sql','0034_gold_claim_programs.sql']);
+   // Exact legacy identity schema; additive financial preservation is exercised
+   // separately against all migrations by economy-migration/world-gold tests.
+   const db=openD1(migrationFiles().filter(f=>Number(f.slice(0,4))<10)),tables=db.raw.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(r=>r.name);
+diff --git a/tools/held-scan/HeldScan.sol b/tools/held-scan/HeldScan.sol
+new file mode 100644
+index 0000000..ce8fdad
+--- /dev/null
++++ b/tools/held-scan/HeldScan.sol
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: MIT
++pragma solidity 0.8.38;
++interface IOwnerOf { function ownerOf(uint256 id) external view returns (address); }
++/// Never deployed: its creation code is the data of an eth_call that names no contract, so nothing is written on chain.
++/// It asks nft.ownerOf for every id from `first` to `last` and answers with one word for each id that one of `holders` has:
++/// the holder's place in the list << 32 | the id. An ownerOf that reverts stops the whole call.
++/// `holders` must be in ascending order without repeats: each owner is looked up by halving the list, so 100 holders cost
++/// about as much as one (Swarm 42b22f94, finding 3). In a list out of order an owner can be missed, never mistaken.
++contract HeldScan {
++    constructor(IOwnerOf nft, uint256 first, uint256 last, address[] memory holders) {
++        uint256[] memory found = new uint256[](last - first + 1);
++        uint256 n;
++        for (uint256 id = first; id <= last; ++id) {
++            address owner = nft.ownerOf(id);
++            uint256 low;
++            uint256 high = holders.length;
++            // Both stay within 0..holders.length, so neither the sums nor the read can leave their range.
++            unchecked {
++                while (low < high) {
++                    uint256 middle = (low + high) >> 1;
++                    address holder;
++                    assembly ("memory-safe") { holder := mload(add(add(holders, 32), shl(5, middle))) }
++                    if (holder < owner) low = middle + 1;
++                    else high = middle;
++                }
++            }
++            if (low < holders.length && holders[low] == owner) found[n++] = low << 32 | id;
++        }
++        assembly ("memory-safe") { return(add(found, 32), mul(n, 32)) }
++    }
++}
+diff --git a/tools/held-scan/build.mjs b/tools/held-scan/build.mjs
+new file mode 100644
+index 0000000..e3231cd
+--- /dev/null
++++ b/tools/held-scan/build.mjs
+@@ -0,0 +1,18 @@
++// Compiles HeldScan.sol with the settings server/held-scan.ts names and compares the result with HELD_SCAN_CODE there.
++//   node tools/held-scan/build.mjs <folder of the npm package solc> [a soljson file of 0.8.38]      (--print writes the code out)
++// solc is not a dependency of this project; tests/gold-claims-chain.test.mjs runs the code itself and pins both hashes.
++import {readFileSync} from 'node:fs';
++import {createRequire} from 'node:module';
++import {resolve} from 'node:path';
++import {HELD_SCAN_CODE} from '../../server/held-scan.ts';
++const load=createRequire(import.meta.url),[folder='node_modules/solc',soljson]=process.argv.slice(2).filter(a=>!a.startsWith('--')).map(a=>resolve(a));
++const solc=soljson?load(folder+'/wrapper.js')(load(soljson)):load(folder);
++if(!solc.version().startsWith('0.8.38+'))throw Error('solc 0.8.38 is needed, not '+solc.version());
++const input={language:'Solidity',sources:{'HeldScan.sol':{content:readFileSync(new URL('./HeldScan.sol',import.meta.url),'utf8').replaceAll('\r\n','\n')}},
++ settings:{optimizer:{enabled:true,runs:10000},evmVersion:'cancun',metadata:{bytecodeHash:'none',appendCBOR:false},outputSelection:{'*':{'*':['evm.bytecode.object']}}}};
++const out=JSON.parse(solc.compile(JSON.stringify(input))),errors=(out.errors??[]).filter(e=>e.severity==='error');
++if(errors.length)throw Error(errors.map(e=>e.formattedMessage).join('\n'));
++const code='0x'+out.contracts['HeldScan.sol'].HeldScan.evm.bytecode.object;
++if(process.argv.includes('--print'))console.log(code);
++else if(code===HELD_SCAN_CODE)console.log('HELD_SCAN_CODE is this file, compiled ('+(code.length/2-1)+' bytes)');
++else{console.error('HELD_SCAN_CODE is not this file, compiled');process.exitCode=1;}

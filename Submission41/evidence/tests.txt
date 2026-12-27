@@ -1,0 +1,49 @@
+World source: live commit b59d4e0 plus patch 1.
+Full suite on this source, eight shards added up: 4586 tests, 4581 pass, 5 skipped, 0 fail.
+tsc --noEmit: 0 errors. Wallet lock: 70 files match.
+All migrations up to 0034 applied to Cloudflare's local D1 (wrangler d1 migrations apply --local, on the source before the move from 3a3fa61
+to b59d4e0): six programmes, and the three programme rules with exactly the text goldClaimsReady compares.
+
+Removal checks: one guard taken out at a time; the number is how many tests of tests/gold-claims.test.mjs, tests/multicall-words.test.mjs and
+tests/held-scan.test.mjs then fail (run before the same move; these files did not change with it).
+1  found tokens need not match balanceOf
+  0  a page that failed counts as empty  (the balance check above still refuses it)
+  5  the scan reads latest, not the block of the balances
+  5  an NFT is offered under every programme of its collection
+  1  ids outside the collection are kept
+  2  a CloneX delegation counts for Azuki
+  1  a one-token delegation of any contract counts
+  1  programmes in the database not compared with the code
+  1  an extra programme in the database passes
+  1  a wallet with no Azuki is scanned too
+  1  delegations read once for each collection
+  1  a word with unknown bits is read
+  2  a holder outside the list is read
+  1  ids out of order or repeated are read
+  2  a Spirit is not told apart
+ 36  an amount differs from the database
+New in this submission:
+  1  the holders of a scan are not put in order
+  5  the scan names no gas
+  1  the three programme rules are compared by name only
+  1  a result that points outside the answer is read
+  2  an answer with another number of results is read
+  1  a success word that is neither 0 nor 1 is read
+  1  an answer that is not hex is read
+  1  a call that failed counts as an answer
+ 10  the number of holders is written wrong
+  1  the token limit is doubled
+
+CPU, Node 24 on a desktop computer, not workerd; the chain's answers were recorded and given again; the whole request with an in-memory
+database, less what a wallet that holds nothing costs. Wallet and 100 vaults at the token limits, both collections:
+  Submission40 (1,200 tokens each): about 114 ms a look once warm.
+  This source (600 tokens each):    about 15 ms a look once warm; the first look of a process about 30 ms (median of eight).
+Two causes: the hand-written encoding, and half as many tokens. Windows counts CPU time in steps of 15.6 ms, so the single first looks are rough.
+
+Gas of a scan page of 2,000 Azuki, eth_estimateGas on a public mainnet endpoint, 2026-12-27: 1 holder 8.1 million; 6 real holders 9.0; 100
+holders (6 of them real) 10.4; 200 holders 10.4. Each real holder was found with exactly balanceOf.
+
+Read-only on Ethereum mainnet, 2026-12-27, the claim handler with a public endpoint and six public holder wallets. What it found and what
+balanceOf says:
+Azuki 23 = 1 spirit + 7 rare + 15 others; 16 = 2 rare + 14 others; 3 = 3 others; CloneX 3 = 1 drip + 2 others; 111 = 35 drip + 76 others.
+The largest holder of both: CloneX 470 = 89 drip + 381 others, Azuki 189 = 6 spirit + 14 rare + 169 others; 10 calls, 166 kB read.
