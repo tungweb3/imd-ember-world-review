@@ -1,8 +1,10 @@
 # IMD Ember World — selected-source review
 
-**Current: [Submission42](Submission42/README.md) — fixes for the five findings of audit 4c844e6c on the GOLD claims (World `01479fb` plus one patch, not deployed).**
+**Current: [Submission43](Submission43/README.md) — fixes for the seven findings of audit d66773f1 on the GOLD claims (World `7133189` plus one patch, not deployed), and the wallet holdings list that went live with `7133189`.**
 
-Read [Submission42/AUDIT_REQUEST.md](Submission42/AUDIT_REQUEST.md) first.
+Read [Submission43/AUDIT_REQUEST.md](Submission43/AUDIT_REQUEST.md) first.
+
+**Previous: [Submission42](Submission42/README.md) — fixes for the five findings of audit 4c844e6c on the GOLD claims (World `01479fb` plus one patch, not deployed).**
 
 **Previous: [Submission41](Submission41/README.md) — fixes for the five findings of audit 42b22f94 on the GOLD claims (World `b59d4e0` plus one patch, not deployed).**
 

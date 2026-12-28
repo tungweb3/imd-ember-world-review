@@ -1,0 +1,231 @@
+diff --git a/migrations/0034_gold_claim_programs.sql b/migrations/0034_gold_claim_programs.sql
+index 206e5fe..59ce876 100644
+--- a/migrations/0034_gold_claim_programs.sql
++++ b/migrations/0034_gold_claim_programs.sql
+@@ -10,25 +10,28 @@
+ -- 0031 closed the table to new programmes with the trigger world_gold_claim_programs_no_insert. It is taken away for the four
+ -- rows and put back unchanged. Until then a second trigger lets these four in, once each, and nothing else, so the table is
+ -- never open, and every statement can be repeated: applied twice, or stopped after any statement and applied again, the
+--- file ends in the same state (Swarm 42b22f94, finding 2). It compares every column, and refuses a rowid that exists: a
+--- REPLACE that names one removes that row without firing a delete trigger (Swarm 4c844e6c, finding 1).
+-CREATE TRIGGER IF NOT EXISTS world_gold_claim_programs_0034 BEFORE INSERT ON world_gold_claim_programs
++-- file ends in the same state (Swarm 42b22f94, finding 2). It compares every column and the rowid, which is fixed for each of
++-- the four: a REPLACE that names another row's rowid removes that row without firing a delete trigger (Swarm 4c844e6c,
++-- finding 1), and an insert that names none reads as rowid -1 here (Swarm d66773f1, finding 1). An earlier form of this
++-- file, never applied to production, called the second trigger world_gold_claim_programs_0034 (d66773f1, finding 6).
++CREATE TRIGGER IF NOT EXISTS world_gold_claim_programs_0034b BEFORE INSERT ON world_gold_claim_programs
+  WHEN NOT EXISTS(SELECT 1 FROM (VALUES
+- ('clonex','0x49cf6f5d44e70224e2e23fdcdd2c053f30ada28b',500,1,19764,16712),
+- ('azuki-spirit','0xed5af388653567af2f388e6224dc7c4b3241c544',2000,0,9999,97),
+- ('azuki-rare','0xed5af388653567af2f388e6224dc7c4b3241c544',1000,0,9999,857),
+- ('azuki','0xed5af388653567af2f388e6224dc7c4b3241c544',500,0,9999,9046)) v
+- WHERE v.column1 IS NEW.program AND v.column2 IS NEW.contract AND v.column3 IS NEW.gold AND v.column4 IS NEW.first_token AND v.column5 IS NEW.last_token AND v.column6 IS NEW.max_tokens)
++ ('clonex','0x49cf6f5d44e70224e2e23fdcdd2c053f30ada28b',500,1,19764,16712,3),
++ ('azuki-spirit','0xed5af388653567af2f388e6224dc7c4b3241c544',2000,0,9999,97,4),
++ ('azuki-rare','0xed5af388653567af2f388e6224dc7c4b3241c544',1000,0,9999,857,5),
++ ('azuki','0xed5af388653567af2f388e6224dc7c4b3241c544',500,0,9999,9046,6)) v
++ WHERE v.column1 IS NEW.program AND v.column2 IS NEW.contract AND v.column3 IS NEW.gold AND v.column4 IS NEW.first_token AND v.column5 IS NEW.last_token AND v.column6 IS NEW.max_tokens AND v.column7 IS NEW.rowid)
+  OR EXISTS(SELECT 1 FROM world_gold_claim_programs WHERE program=NEW.program OR rowid=NEW.rowid)
+ BEGIN SELECT RAISE(ABORT,'IMMUTABLE_CLAIM_PROGRAM'); END;
+ DROP TRIGGER IF EXISTS world_gold_claim_programs_no_insert;
+ -- With 0031: at most 4,000,000 + 3,052,000 + 8,356,000 + 194,000 + 857,000 + 4,523,000 = 20,982,000 GOLD, once.
+-INSERT INTO world_gold_claim_programs(program,contract,gold,first_token,last_token,max_tokens)
+- SELECT v.column1,v.column2,v.column3,v.column4,v.column5,v.column6 FROM (VALUES
+- ('clonex','0x49cf6f5d44e70224e2e23fdcdd2c053f30ada28b',500,1,19764,16712),
+- ('azuki-spirit','0xed5af388653567af2f388e6224dc7c4b3241c544',2000,0,9999,97),
+- ('azuki-rare','0xed5af388653567af2f388e6224dc7c4b3241c544',1000,0,9999,857),
+- ('azuki','0xed5af388653567af2f388e6224dc7c4b3241c544',500,0,9999,9046)) v
++INSERT INTO world_gold_claim_programs(rowid,program,contract,gold,first_token,last_token,max_tokens)
++ SELECT v.column7,v.column1,v.column2,v.column3,v.column4,v.column5,v.column6 FROM (VALUES
++ ('clonex','0x49cf6f5d44e70224e2e23fdcdd2c053f30ada28b',500,1,19764,16712,3),
++ ('azuki-spirit','0xed5af388653567af2f388e6224dc7c4b3241c544',2000,0,9999,97,4),
++ ('azuki-rare','0xed5af388653567af2f388e6224dc7c4b3241c544',1000,0,9999,857,5),
++ ('azuki','0xed5af388653567af2f388e6224dc7c4b3241c544',500,0,9999,9046,6)) v
+  WHERE NOT EXISTS(SELECT 1 FROM world_gold_claim_programs p WHERE p.program=v.column1);
+ CREATE TRIGGER IF NOT EXISTS world_gold_claim_programs_no_insert BEFORE INSERT ON world_gold_claim_programs BEGIN SELECT RAISE(ABORT,'IMMUTABLE_CLAIM_PROGRAM'); END;
++DROP TRIGGER IF EXISTS world_gold_claim_programs_0034b;
+ DROP TRIGGER IF EXISTS world_gold_claim_programs_0034;
+diff --git a/server/gold-claims.ts b/server/gold-claims.ts
+index 16ff44d..d459690 100644
+--- a/server/gold-claims.ts
++++ b/server/gold-claims.ts
+@@ -63,7 +63,8 @@ async function many(chain:ChainAccess,calls:WordCall[],block:string){
+ }
+ const uint=(data:Hex)=>{if(!/^0x[0-9a-f]{64}$/i.test(data))throw new OwnershipUnavailable();return BigInt(data);};
+ /** Every token of the collection the holders have, and each of `single` that its named holder still has, all at one block.
+- *  VAULTS_MAX and CLONES_MAX count holders that hold some and tokens really held, so what holds nothing takes no place. */
++ *  VAULTS_MAX and CLONES_MAX count holders that hold some and tokens really held, so what holds nothing takes no place;
++ *  an NFT that was already claimed still does. A token lent twice, by its vault and alone, is one (Swarm d66773f1, findings 4 and 5). */
+ async function tokensHeld(chain:ChainAccess,nft:Collection,holders:string[],single:{holder:string;id:bigint}[]=[]):Promise<{complete:boolean;tokens:Map<number,string>}>{
+   const tokens=new Map<number,string>();if(!holders.length&&!single.length)return {complete:true,tokens};
+   const at=(data:string,allowFailure=false):WordCall=>({target:nft.contract,allowFailure,data});
+@@ -72,16 +73,17 @@ async function tokensHeld(chain:ChainAccess,nft:Collection,holders:string[],sing
+     ...single.map(s=>at(CALL.ownerOf(s.id),true))],'latest');
+   const block='0x'+uint(first[0].returnData).toString(16),some=holders.map((holder,i)=>({holder,count:uint(first[1+i].returnData)})).filter(h=>h.count>0n),held=some.slice(0,VAULTS_MAX);
+   let complete=held.length===some.length;
++  const add=(id:number,holder:string)=>{if(tokens.has(id)||tokens.size<CLONES_MAX)tokens.set(id,holder);else complete=false;};
+   single.forEach((s,i)=>{const r=first[1+holders.length+i];
+     if(!r.success||r.returnData.length!==66||!same('0x'+r.returnData.slice(26),s.holder))return;
+-    if(tokens.size<CLONES_MAX)tokens.set(Number(s.id),s.holder);else complete=false;});
+-  if(nft.scan){for(const {id,holder} of await scanned(chain,nft,held,block)){if(tokens.size>=CLONES_MAX){complete=false;break;}tokens.set(id,holder);}return {complete,tokens};}
++    add(Number(s.id),s.holder);});
++  if(nft.scan){for(const {id,holder} of await scanned(chain,nft,held,block))add(id,holder);return {complete,tokens};}
+   const wanted:{holder:string;index:bigint}[]=[];
+-  for(const {holder,count} of held)for(let index=0n;index<count;index++){if(wanted.length+tokens.size>=CLONES_MAX){complete=false;break;}wanted.push({holder,index});}
++  for(const {holder,count} of held)for(let index=0n;index<count;index++){if(wanted.length>=CLONES_MAX){complete=false;break;}wanted.push({holder,index});}
+   for(let i=0;i<wanted.length;i+=CLONES_PAGE){
+     const page=wanted.slice(i,i+CLONES_PAGE);
+     const out=await many(chain,page.map(w=>at(CALL.tokenOfOwnerByIndex(w.holder,w.index))),block);
+-    out.forEach((r,k)=>tokens.set(Number(uint(r.returnData)),page[k].holder));
++    out.forEach((r,k)=>add(Number(uint(r.returnData)),page[k].holder));
+   }
+   return {complete,tokens};
+ }
+@@ -158,20 +160,19 @@ async function viewOf(db:D1Database,program:GoldClaimProgram,found:Found):Promis
+   return {state:'ok',complete:found.complete,claimable:[...found.tokens.keys()].filter(id=>!used.has(id)).sort(order),used:[...used].sort(order),
+     waiting:found.waiting.filter(w=>!used.has(w.id)).sort((a,b)=>a.id-b.id)};
+ }
+-/** SHA-256 of the full text of the ten rules of migrations/0031, in the order of their names, each followed by a line feed and
+- *  without carriage returns (a Windows checkout adds them). tests/gold-claims.test.mjs works it out from the migration. */
+-export const CLAIM_RULES_SHA256='ad63b164f31b01549b7348de9e2c509f073b5b98748cc5375ef653cbfca3bdca';
++/** SHA-256 of what migrations/0031 makes on the three claim tables: the tables themselves, their ten rules and three indexes,
++ *  each as [type, name, table, text], in the order of type and name. A line end may be CRLF (a Windows checkout); any other
++ *  carriage return counts. tests/gold-claims.test.mjs works it out from the migration. */
++export const CLAIM_RULES_SHA256='0a5b5cc01ccd0a7a92cde12422a05770116b72bd1b2586247c52106997fe5aa5';
+ /** Tables, rules and view of migrations/0031, and exactly the programmes of src/shared/goldClaims.ts (0031 and 0034). A
+  *  database without them answers 503: nothing is read or credited. */
+ export async function goldClaimsReady(db:D1Database):Promise<boolean>{
+-  const names=['world_gold_claims_no_update','world_gold_claims_no_delete','world_gold_claim_tokens_no_update','world_gold_claim_tokens_no_delete','world_gold_claim_programs_no_update','world_gold_claim_programs_no_delete','world_gold_claim_programs_no_insert','world_gold_claim_token_authority','world_gold_claim_authority','world_gold_claim_apply'];
+-  const row=await db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE (type='table' AND name IN ('world_gold_claims','world_gold_claim_tokens','world_gold_claim_programs'))
+-   OR (type='trigger' AND name IN (SELECT value FROM json_each(?1))) OR (type='view' AND name='world_gold_history' AND sql LIKE '%world_gold_claims%')`).bind(JSON.stringify(names)).first<{n:number}>();
+-  if(row?.n!==names.length+4)return false;
+-  // All ten rules word for word, the table each is on included: one made again with less in it, or an earlier form of the
+-  // migration, is not enough (cb007014, finding 3; 42b22f94, finding 2; 4c844e6c, finding 2).
+-  const rules=(await db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name IN (SELECT value FROM json_each(?1)) ORDER BY name").bind(JSON.stringify(names)).all<{sql:string}>()).results;
+-  if(await sha256(rules.map(r=>r.sql.replaceAll('\r','')+'\n').join(''))!==CLAIM_RULES_SHA256)return false;
++  if(!await db.prepare("SELECT 1 n FROM sqlite_master WHERE type='view' AND name='world_gold_history' AND sql LIKE '%world_gold_claims%'").first())return false;
++  // Everything on the three tables, word for word: a rule or a table made again with less in it, an earlier form of the
++  // migration, or one rule too many is refused (cb007014, finding 3; 42b22f94 and 4c844e6c, finding 2; d66773f1, findings 2
++  // and 3). lower(): SQLite keeps a trigger's table as it was written. The indexes a key makes by itself have no text.
++  const made=(await db.prepare("SELECT type,name,tbl_name t,sql FROM sqlite_master WHERE lower(tbl_name) IN ('world_gold_claims','world_gold_claim_tokens','world_gold_claim_programs') AND sql IS NOT NULL ORDER BY type,name").all<{type:string;name:string;t:string;sql:string}>()).results;
++  if(await sha256(JSON.stringify(made.map(o=>[o.type,o.name,o.t,o.sql.replaceAll('\r\n','\n')])))!==CLAIM_RULES_SHA256)return false;
+   const same=await db.prepare(`SELECT (SELECT COUNT(*) FROM world_gold_claim_programs) held,(SELECT COUNT(*) FROM json_each(?1) j JOIN world_gold_claim_programs p ON p.program=json_extract(j.value,'$.id')
+     AND p.contract=json_extract(j.value,'$.contract') AND p.gold=json_extract(j.value,'$.gold') AND p.first_token=json_extract(j.value,'$.firstToken') AND p.last_token=json_extract(j.value,'$.lastToken') AND p.max_tokens=json_extract(j.value,'$.maxTokens')) known`)
+     .bind(JSON.stringify(GOLD_CLAIM_PROGRAMS)).first<{held:number;known:number}>();
+diff --git a/tests/gold-claims.test.mjs b/tests/gold-claims.test.mjs
+index 84b7142..a0affc6 100644
+--- a/tests/gold-claims.test.mjs
++++ b/tests/gold-claims.test.mjs
+@@ -235,7 +235,7 @@ test('the session and the ledger are checked again inside the write',async t=>{
+  for(const f of [revoked,expired,halted])assert.deepEqual([count(f,'world_gold_claims'),count(f,'world_gold_claim_tokens'),count(f,'world_gold_write_checks'),book(f)],[0,0,0,0]);
+  const replaced=await setup(t,{clones:{[D1]:W}});replaced.db.raw.exec('PRAGMA foreign_keys=OFF');replaced.db.raw.prepare("INSERT INTO economy_config_lineage(ancestor_id,config_id,recovery_id) VALUES(?,'next','r')").run(replaced.config.id);
+  assert.equal((await replaced.claim('clonex-drip')).body.error,'ECONOMY_CONFIG_REPLACED');assert.equal(book(replaced),0);
+- const broken=await setup(t,{clones:{[D1]:W}});broken.db.raw.exec("CREATE TRIGGER fault BEFORE INSERT ON world_gold_claims BEGIN SELECT RAISE(ABORT,'disk'); END");
++ const broken=await setup(t,{clones:{[D1]:W}});broken.db.raw.exec("CREATE TRIGGER fault BEFORE UPDATE ON economy_gold_accounts BEGIN SELECT RAISE(ABORT,'disk'); END");
+  assert.equal((await broken.claim('clonex-drip')).body.error,'CLAIMS_UNAVAILABLE');assert.equal(count(broken,'world_gold_claim_tokens'),0,'the NFT is not used up when its GOLD could not be written');
+ });
+ test('a contract wallet is refused before anything is read or used up, and an ordinary wallet it delegated to can claim',async t=>{
+@@ -277,7 +277,7 @@ test('wallets that only look cannot stop another wallet’s claim',async t=>{
+  assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:1,gold:1000});
+ });
+ test('Swarm 42b22f94 finding 2: migrations/0034 applied twice, or stopped anywhere and applied again, never leaves the programmes open',async t=>{
+- const sql=readFileSync(new URL('../migrations/0034_gold_claim_programs.sql',import.meta.url),'utf8'),steps=sql.replace(/^--.*$/gm,'').split(/;\s*\n(?!BEGIN)/).map(s=>s.trim()).filter(Boolean);assert.equal(steps.length,5);
++ const sql=readFileSync(new URL('../migrations/0034_gold_claim_programs.sql',import.meta.url),'utf8'),steps=sql.replace(/^--.*$/gm,'').split(/;\s*\n(?!BEGIN)/).map(s=>s.trim()).filter(Boolean);assert.equal(steps.length,6);
+  const closed=(raw,at)=>{for(const q of ["INSERT INTO world_gold_claim_programs VALUES('azuki-x','"+AZUKI+"',1000000,0,9999,10000)","INSERT OR REPLACE INTO world_gold_claim_programs VALUES('imd-agent','"+SEATS+"',9,0,1999,2000)","INSERT OR REPLACE INTO world_gold_claim_programs VALUES('clonex-drip','"+CLONEX+"',9,1,19764,3052)",
+   "UPDATE world_gold_claim_programs SET gold=9","DELETE FROM world_gold_claim_programs",
+   // Swarm 4c844e6c finding 1: a right name with one wrong value, and a right row put over another programme's rowid.
+@@ -286,20 +286,57 @@ test('Swarm 42b22f94 finding 2: migrations/0034 applied twice, or stopped anywhe
+  for(let stop=0;stop<=steps.length;stop++){
+   const db=openD1(migrationFiles().filter(n=>Number(n.slice(0,4))<34));t.after(()=>db.raw.close());
+   for(const s of steps.slice(0,stop))db.raw.exec(s+';');closed(db.raw,'stopped after '+stop);
++  // Swarm d66773f1 finding 1: a right row is refused too, unless it names its own rowid.
++  for(const p of GOLD_CLAIM_PROGRAMS.slice(2))for(const id of [null,-1,0,1,2,3,4,5,6,7]){const own=GOLD_CLAIM_PROGRAMS.indexOf(p)+1,open=stop===2&&id===own;
++   for(const verb of ['INSERT','INSERT OR REPLACE']){const put=()=>db.raw.prepare(verb+' INTO world_gold_claim_programs(rowid,program,contract,gold,first_token,last_token,max_tokens) VALUES(?,?,?,?,?,?,?)').run(id,p.id,p.contract,p.gold,p.firstToken,p.lastToken,p.maxTokens);
++    if(open){db.raw.exec('SAVEPOINT s');put();db.raw.exec('ROLLBACK TO s;RELEASE s');}else assert.throws(put,/IMMUTABLE_CLAIM_PROGRAM/,[stop,verb,p.id,id].join(' '));}}
+   for(let again=0;again<3;again++){db.raw.exec(sql);assert.equal(await goldClaimsReady(db),true);closed(db.raw,'stopped after '+stop+', applied again');}
++  assert.deepEqual(db.raw.prepare('SELECT rowid id,program FROM world_gold_claim_programs ORDER BY rowid').all().map(r=>[r.id,r.program]),GOLD_CLAIM_PROGRAMS.map((p,i)=>[i+1,p.id]));
+   assert.deepEqual(db.raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='world_gold_claim_programs' ORDER BY name").all().map(r=>r.name),['delete','insert','update'].map(x=>'world_gold_claim_programs_no_'+x));
+  }
+ });
++test('Swarm d66773f1 finding 6: the rule of 0034 is in force where an earlier form of the file was stopped half way',async t=>{
++ const sql=readFileSync(new URL('../migrations/0034_gold_claim_programs.sql',import.meta.url),'utf8'),steps=sql.replace(/^--.*$/gm,'').split(/;\s*\n(?!BEGIN)/).map(s=>s.trim()).filter(Boolean);
++ for(let stop=2;stop<=steps.length;stop++){
++  const db=openD1(migrationFiles().filter(n=>Number(n.slice(0,4))<34));t.after(()=>db.raw.close());
++  // Submission41's first two statements: this rule compared the name only.
++  db.raw.exec("CREATE TRIGGER IF NOT EXISTS world_gold_claim_programs_0034 BEFORE INSERT ON world_gold_claim_programs WHEN NEW.program NOT IN ('clonex','azuki-spirit','azuki-rare','azuki') OR EXISTS(SELECT 1 FROM world_gold_claim_programs WHERE program=NEW.program) BEGIN SELECT RAISE(ABORT,'IMMUTABLE_CLAIM_PROGRAM'); END; DROP TRIGGER IF EXISTS world_gold_claim_programs_no_insert;");
++  for(const s of steps.slice(0,stop))db.raw.exec(s+';');
++  for(const q of ["INSERT INTO world_gold_claim_programs VALUES('azuki','"+AZUKI+"',1000000000,0,9999,1000000)","INSERT OR REPLACE INTO world_gold_claim_programs(rowid,program,contract,gold,first_token,last_token,max_tokens) VALUES(1,'clonex','"+CLONEX+"',500,1,19764,16712)"])assert.throws(()=>db.raw.exec(q),/IMMUTABLE_CLAIM_PROGRAM/,stop+': '+q);
++  db.raw.exec(sql);assert.equal(await goldClaimsReady(db),true);assert.equal(db.raw.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE name LIKE 'world_gold_claim_programs_0034%'").get().n,0);
++ }
++});
+ test('Swarm 42b22f94 and 4c844e6c finding 2: any of the ten rules made again with less in it keeps the routes closed',async t=>{
+  const f=await setup(t),raw=f.db.raw,rules=raw.prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('world_gold_claims','world_gold_claim_tokens','world_gold_claim_programs') ORDER BY name").all();assert.equal(rules.length,10);
+- assert.equal(createHash('sha256').update(rules.map(r=>r.sql.replaceAll('\r','')+'\n').join('')).digest('hex'),CLAIM_RULES_SHA256);
++ const made=raw.prepare("SELECT type,name,tbl_name t,sql FROM sqlite_master WHERE tbl_name IN ('world_gold_claims','world_gold_claim_tokens','world_gold_claim_programs') AND sql IS NOT NULL ORDER BY type,name").all();assert.equal(made.length,16);
++ assert.equal(createHash('sha256').update(JSON.stringify(made.map(o=>[o.type,o.name,o.t,o.sql.replaceAll('\r\n','\n')]))).digest('hex'),CLAIM_RULES_SHA256);
+  const put=async(name,sql)=>{raw.exec('DROP TRIGGER '+name);raw.exec(sql);return goldClaimsReady(f.db);};
+  for(const {name,sql} of rules){
+   const last=sql.lastIndexOf('SELECT CASE'),weaker=[sql.replace(' BEGIN',' WHEN 1=0 BEGIN'),...last>0?[sql.slice(0,last)+'END']:[]];
+   for(const weak of weaker){assert.notEqual(weak,sql);assert.equal(await put(name,weak),false,name);}
+   assert.equal(await put(name,sql),true,name);
+   // The migration's line ends differ between checkouts; that alone is not another rule.
+-  for(const same of [sql.replaceAll('\r',''),sql.replaceAll('\r','').replaceAll('\n','\r\n')])assert.equal(await put(name,same),true,name);}
++  for(const same of [sql.replaceAll('\r\n','\n'),sql.replaceAll('\r\n','\n').replaceAll('\n','\r\n')])assert.equal(await put(name,same),true,name);}
++});
++test('Swarm d66773f1 finding 2: a carriage return anywhere but a line end is another rule',async t=>{
++ const f=await setup(t),raw=f.db.raw,sql=raw.prepare("SELECT sql FROM sqlite_master WHERE name='world_gold_claim_authority'").get().sql,put=async s=>{raw.exec('DROP TRIGGER world_gold_claim_authority');raw.exec(s);return goldClaimsReady(f.db);};
++ raw.exec('CREATE TABLE world_gold_claim(program TEXT,max_tokens INTEGER)');raw.exec('CREATE TABLE world_gold_claim_program(program TEXT,gold INTEGER,max_tokens INTEGER)');
++ for(const [from,to] of [['(SELECT max_tokens FROM world_gold_claim_programs','(SELECT max_tokens FROM world_gold_claim\r_programs'],['(SELECT gold FROM world_gold_claim_programs','(SELECT gold FROM world_gold_claim_program\rs'],["'0x"+'0'.repeat(40)+"'","'0x"+'0'.repeat(20)+'\r'+'0'.repeat(20)+"'"]]){
++  const weak=sql.replace(from,to);assert.notEqual(weak,sql);assert.equal(await put(weak),false,JSON.stringify(to));assert.equal(await put(sql),true);}
++});
++test('Swarm d66773f1 finding 3: a claim table made again with less in it, or one object too many on it, keeps the routes closed',async t=>{
++ const names=['world_gold_claims','world_gold_claim_tokens','world_gold_claim_programs'];
++ const again=async(name,change)=>{const f=await setup(t),raw=f.db.raw,on=raw.prepare("SELECT type,sql FROM sqlite_master WHERE tbl_name=? AND sql IS NOT NULL ORDER BY type='trigger'").all(name),table=on.find(o=>o.type==='table').sql,made=change(table);
++  const rows=raw.prepare('SELECT * FROM '+name).all();raw.exec('DROP TABLE '+name);raw.exec(made);for(const r of rows)raw.prepare('INSERT INTO '+name+' VALUES('+Object.keys(r).map(()=>'?').join()+')').run(...Object.values(r));
++  for(const o of on)if(o.type!=='table')raw.exec(o.sql);return [made!==table,await goldClaimsReady(f.db)];};
++ for(const name of names){
++  assert.deepEqual(await again(name,s=>s),[false,true],name+' made again as it was');
++  for(const less of [s=>s.replace(' WITHOUT ROWID',''),s=>s.replace(/,\s*PRIMARY KEY\(contract,token_id\)\s*\) WITHOUT ROWID/,')').replace(/ PRIMARY KEY( NOT NULL)?/,'').replace(' WITHOUT ROWID',''),s=>s.replace(/ CHECK\(typeof\(\w+\)='\w+'( AND \w+>=?\w+)?\)/,''),s=>s.replace(' UNIQUE','')]){
++   const [changed,ready]=await again(name,less);if(changed)assert.equal(ready,false,name+' '+less);}
++ }
++ const f=await setup(t),raw=f.db.raw;
++ for(const name of names)for(const table of [name,name.toUpperCase(),'"'+name+'"'])for(const [make,drop] of [['CREATE TRIGGER extra AFTER INSERT ON '+table+' BEGIN UPDATE economy_gold_accounts SET balance=balance+1; END','DROP TRIGGER extra'],['CREATE INDEX extra ON '+table+'(program)','DROP INDEX extra']]){
++  raw.exec(make);assert.equal(await goldClaimsReady(f.db),false,make);raw.exec(drop);assert.equal(await goldClaimsReady(f.db),true,drop);}
+ });
+ // Swarm 42b22f94 finding 1. The chain's answers are kept from one look and given again, so the fake chain's own work is not
+ // counted; what is measured is the whole request, on this computer's processor and not Cloudflare's.
+@@ -422,9 +459,14 @@ test('Swarm 4c844e6c finding 3: addresses that hold nothing take no vault’s pl
+   assert.ok(f.chain.scans.every(s=>s.holders.length===1),'the scan is given only who holds some');
+   assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:2,gold:2000});assert.deepEqual((await f.claim('azuki')).body.claimed,{tokens:2,gold:1000});
+  }
+- // The same with one-token delegations of tokens their senders do not hold, before a true one.
+- const f=await setup(t,{clones:{[D1]:VAULT}}),one=i=>({type_:3,contract_:CLONEX,tokenId:BigInt(i)});f.chain.v2={[W]:empty(200,'abc',v2,i=>one(PLAIN[i]))};f.chain.v1={[W]:[...empty(200,'def',v1,i=>one(PLAIN[i])),v1(W,VAULT,one(D1))]};
+- const look=(await f.call()).body.programs['clonex-drip'];assert.deepEqual([look.complete,look.claimable],[true,[D1]]);
++ // The same with one-token delegations of tokens their senders do not hold, before a true one: more of them than the limit
++ // has places, or a list cut at the limit would pass too (Swarm d66773f1, finding 7).
++ const strangers=620;assert.ok(strangers>CLONES_MAX);
++ for(const [book,contract,ids,mine,id] of [['clones',CLONEX,PLAIN,D1,'clonex-drip'],['azukis',AZUKI,AZ.slice(1),AZ[0],'azuki']])for(const both of [false,true]){
++  const f=await setup(t,{[book]:{[mine]:VAULT}}),one=i=>({type_:3,contract_:contract,tokenId:BigInt(i)}),half=strangers/2;
++  f.chain.v2={[W]:both?empty(half,'abc',v2,i=>one(ids[i])):[]};f.chain.v1={[W]:[...both?empty(half,'def',v1,i=>one(ids[half+i])):empty(strangers,'def',v1,i=>one(ids[i])),v1(W,VAULT,one(mine))]};
++  const look=(await f.call()).body.programs[id];assert.deepEqual([look.complete,look.claimable],[true,[mine]],id+' '+both);
++ }
+ });
+ test('Swarm 4c844e6c finding 4: single tokens and whole vaults share one limit, in both collections',async t=>{
+  const vaults=Array.from({length:VAULTS_MAX},(_,i)=>'0x'+(i+4097).toString(16).padStart(40,'0')),each=CLONES_MAX/VAULTS_MAX,singles=300,lone=i=>'0xabc'+String(i).padStart(37,'0');
+@@ -439,6 +481,16 @@ test('Swarm 4c844e6c finding 4: single tokens and whole vaults share one limit,
+   f.chain.v1=all(CLONES_MAX);assert.deepEqual(await count(),[CLONES_MAX,true]);f.chain.v1=all(CLONES_MAX+1);assert.deepEqual(await count(),[CLONES_MAX,false]);
+  }
+ });
++test('Swarm d66773f1 finding 4: a token lent by its vault and alone takes one place, in both collections',async t=>{
++ for(const [book,contract,ids] of [['clones',CLONEX,['clonex','clonex-drip']],['azukis',AZUKI,['azuki','azuki-rare','azuki-spirit']]]){
++  const f=await setup(t),look=async(held,alone,other=0)=>{f.chain[book]={};for(let i=0;i<held;i++)f.chain[book][1000+i]=VAULT;for(let i=0;i<other;i++)f.chain[book][5000+i]=VAULT2;
++   const one=(v,i)=>v1(W,v,{type_:3,contract_:contract,tokenId:BigInt(i)});f.chain.v2={[W]:[v2(W,VAULT)]};f.chain.v1={[W]:[...Array.from({length:other},(_,i)=>one(VAULT2,5000+i)),...Array.from({length:alone},(_,i)=>one(VAULT,1000+i))]};
++   const p=(await f.call()).body.programs;return [ids.reduce((n,id)=>n+p[id].claimable.length,0),p[ids[0]].complete];};
++  for(const [held,alone] of [[301,301],[CLONES_MAX,1],[CLONES_MAX,CLONES_MAX]])assert.deepEqual(await look(held,alone),[held,true],book+' '+held+' '+alone);
++  // Another address's token is a place of its own, and past the limit the answer still says so.
++  assert.deepEqual(await look(CLONES_MAX-1,300,1),[CLONES_MAX,true],book);assert.deepEqual(await look(CLONES_MAX,300,1),[CLONES_MAX,false],book);assert.deepEqual(await look(CLONES_MAX+1,1),[CLONES_MAX,false],book);
++ }
++});
+ test('Swarm cb007014 finding 10: a wallet that used up its looks can still claim',async t=>{
+  const f=await setup(t,{clones:{[D1]:W}}),spent=new Map();f.state.allow=async(scope,key)=>{const n=(spent.get(key)??0)+1;spent.set(key,n);return n<=(scope==='home'?20:180);};
+  for(let i=0;i<25;i++)await f.call();assert.equal((await f.call()).status,429);assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:1,gold:1000});

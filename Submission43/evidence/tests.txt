@@ -1,0 +1,28 @@
+World source: live commit 7133189 plus patch 1.
+Whole test suite (npm test): 4,654 tests, 4,649 pass, 0 fail, 5 skipped.
+tsc --noEmit: 0 errors. Wallet lock: 70 files match. vite build: succeeds.
+The live commit alone (part B), at its deployment on 2026-12-28: 4,623 tests, 4,618 pass, 0 fail, 5 skipped.
+
+Part A. All migrations up to 0034 applied to Cloudflare's local D1 (wrangler d1 migrations apply --local), once from an LF and once from a
+CR LF checkout: six programmes, and in both the hash that goldClaimsReady compares.
+
+The reproductions of the findings of d66773f1, run again on the fixed files:
+1. rowid -1 and the other inputs are refused at every stopping point; the file then applies to the end and claims can open.
+2. a rule that reads its limit from another table: not ready. A rule whose zero-address check was broken with a CR: not ready.
+   A database with CR LF throughout: ready.
+3. a claims table rebuilt without its primary key: not ready. One more trigger that adds GOLD: not ready.
+   (Hashed: three tables, five indexes of which two are SQLite's own, ten triggers.)
+4. a vault with 300, 301, 400 and 600 tokens, of which the same number or one are also delegated singly: found 300, 301, 400, 600, complete.
+5. 101 vaults with one token each: 100 found, not complete (kept, see "Known and accepted").
+6. after the earlier form of 0034 was run first, a wrong amount is refused and the file applies to the end.
+7. with the limit taken out of the code, 400 false delegations pass and 620 fail.
+
+Removal checks: nine variants of the source, each with one of these fixes taken out; the tests fail on every one. (The counts for each
+were not kept. The removal checks of Submission42 for the unchanged guards were not run again.)
+
+CPU, Node 24 on a desktop computer, not workerd: about 20 ms a look or a claim at the limits. The limit on Cloudflare is 50.
+
+Part B. tests/my-nfts.test.mjs (6 tests): the list and its three contracts; the Worker entry passes the list; one index read under
+chain:assets for the three contracts, then the 5-minute cache; with the budget refused every block says "unavailable"; image URLs from
+another host are dropped; the stored picture is refused for another address, another host or a malformed value.
+Browser check (Chrome, made-up answers, 1440x900 and 390x844): four blocks, a picture can be chosen and cleared, no page error, no CSP report.
