@@ -1,8 +1,10 @@
 # IMD Ember World — selected-source review
 
-**Current: [Submission41](Submission41/README.md) — fixes for the five findings of audit 42b22f94 on the GOLD claims (World `b59d4e0` plus one patch, not deployed).**
+**Current: [Submission42](Submission42/README.md) — fixes for the five findings of audit 4c844e6c on the GOLD claims (World `01479fb` plus one patch, not deployed).**
 
-Read [Submission41/AUDIT_REQUEST.md](Submission41/AUDIT_REQUEST.md) first.
+Read [Submission42/AUDIT_REQUEST.md](Submission42/AUDIT_REQUEST.md) first.
+
+**Previous: [Submission41](Submission41/README.md) — fixes for the five findings of audit 42b22f94 on the GOLD claims (World `b59d4e0` plus one patch, not deployed).**
 
 **Previous: [Submission40](Submission40/README.md) — GOLD claims for every CloneX and for Azuki in three tiers (World `3a3fa61` plus one patch, not deployed).**
 

@@ -1,0 +1,298 @@
+diff --git a/migrations/0034_gold_claim_programs.sql b/migrations/0034_gold_claim_programs.sql
+index 5490817..206e5fe 100644
+--- a/migrations/0034_gold_claim_programs.sql
++++ b/migrations/0034_gold_claim_programs.sql
+@@ -10,9 +10,16 @@
+ -- 0031 closed the table to new programmes with the trigger world_gold_claim_programs_no_insert. It is taken away for the four
+ -- rows and put back unchanged. Until then a second trigger lets these four in, once each, and nothing else, so the table is
+ -- never open, and every statement can be repeated: applied twice, or stopped after any statement and applied again, the
+--- file ends in the same state (Swarm 42b22f94, finding 2).
++-- file ends in the same state (Swarm 42b22f94, finding 2). It compares every column, and refuses a rowid that exists: a
++-- REPLACE that names one removes that row without firing a delete trigger (Swarm 4c844e6c, finding 1).
+ CREATE TRIGGER IF NOT EXISTS world_gold_claim_programs_0034 BEFORE INSERT ON world_gold_claim_programs
+- WHEN NEW.program NOT IN ('clonex','azuki-spirit','azuki-rare','azuki') OR EXISTS(SELECT 1 FROM world_gold_claim_programs WHERE program=NEW.program)
++ WHEN NOT EXISTS(SELECT 1 FROM (VALUES
++ ('clonex','0x49cf6f5d44e70224e2e23fdcdd2c053f30ada28b',500,1,19764,16712),
++ ('azuki-spirit','0xed5af388653567af2f388e6224dc7c4b3241c544',2000,0,9999,97),
++ ('azuki-rare','0xed5af388653567af2f388e6224dc7c4b3241c544',1000,0,9999,857),
++ ('azuki','0xed5af388653567af2f388e6224dc7c4b3241c544',500,0,9999,9046)) v
++ WHERE v.column1 IS NEW.program AND v.column2 IS NEW.contract AND v.column3 IS NEW.gold AND v.column4 IS NEW.first_token AND v.column5 IS NEW.last_token AND v.column6 IS NEW.max_tokens)
++ OR EXISTS(SELECT 1 FROM world_gold_claim_programs WHERE program=NEW.program OR rowid=NEW.rowid)
+ BEGIN SELECT RAISE(ABORT,'IMMUTABLE_CLAIM_PROGRAM'); END;
+ DROP TRIGGER IF EXISTS world_gold_claim_programs_no_insert;
+ -- With 0031: at most 4,000,000 + 3,052,000 + 8,356,000 + 194,000 + 857,000 + 4,523,000 = 20,982,000 GOLD, once.
+diff --git a/server/gold-claims.ts b/server/gold-claims.ts
+index c900241..16ff44d 100644
+--- a/server/gold-claims.ts
++++ b/server/gold-claims.ts
+@@ -1,7 +1,7 @@
+ import type {D1Database,D1PreparedStatement} from './d1.ts';
+ import type {EconomyConfig} from './economy-config.ts';
+ import {API_HEADERS,LimiterMissing} from './world-api.ts';
+-import {allowedOrigin,type Session} from './auth.ts';
++import {allowedOrigin,sha256,type Session} from './auth.ts';
+ import {economySessionClock,readEconomySession} from './economy-session.ts';
+ import {readJsonBody} from './json-body.ts';
+ import {worldGoldSchemaReady} from './world-gold-schema.ts';
+@@ -35,7 +35,7 @@ import {GOLD_CLAIM_PROGRAMS,goldClaimProgram,type GoldClaimProgram,type GoldClai
+ //   GET  /api/world/gold-claims   what this wallet can claim, has already used, and cannot claim yet
+ //   POST /api/world/gold-claims   same origin, {program: one id of GOLD_CLAIM_PROGRAMS}: credit what can be claimed now
+ export const GOLD_CLAIMS_PATH='/api/world/gold-claims',GOLD_CLAIMS_BUDGET='chain:gold-claims',GOLD_CLAIM_WRITE_BUDGET='chain:gold-claims-write';
+-/** Tokens of one collection read for a wallet, and again for its vaults; tokens listed in one eth_call; and vaults looked at.
++/** Tokens of one collection read for a wallet, and again for its vaults; tokens listed in one eth_call; and vaults that hold any.
+  *  On 2026-12-27 the largest holders had 470 CloneX and 189 Azuki. Past a limit the answer says it is not complete; a claim
+  *  still credits what it names. The limits keep a whole look inside the Worker's CPU for a request (Swarm 42b22f94, finding 1). */
+ export const CLONES_MAX=600,CLONES_PAGE=300,VAULTS_MAX=100;
+@@ -62,20 +62,22 @@ async function many(chain:ChainAccess,calls:WordCall[],block:string){
+   return out;
+ }
+ const uint=(data:Hex)=>{if(!/^0x[0-9a-f]{64}$/i.test(data))throw new OwnershipUnavailable();return BigInt(data);};
+-/** Every token of the collection the holders have, and each of `single` that its named holder still has, all at one block. */
++/** Every token of the collection the holders have, and each of `single` that its named holder still has, all at one block.
++ *  VAULTS_MAX and CLONES_MAX count holders that hold some and tokens really held, so what holds nothing takes no place. */
+ async function tokensHeld(chain:ChainAccess,nft:Collection,holders:string[],single:{holder:string;id:bigint}[]=[]):Promise<{complete:boolean;tokens:Map<number,string>}>{
+   const tokens=new Map<number,string>();if(!holders.length&&!single.length)return {complete:true,tokens};
+   const at=(data:string,allowFailure=false):WordCall=>({target:nft.contract,allowFailure,data});
+   const first=await many(chain,[{target:MULTICALL3,allowFailure:false,data:CALL.blockNumber()},
+     ...holders.map(h=>at(CALL.balanceOf(h))),
+     ...single.map(s=>at(CALL.ownerOf(s.id),true))],'latest');
+-  const block='0x'+uint(first[0].returnData).toString(16),held=holders.map((holder,i)=>({holder,count:uint(first[1+i].returnData)})).filter(h=>h.count>0n);
++  const block='0x'+uint(first[0].returnData).toString(16),some=holders.map((holder,i)=>({holder,count:uint(first[1+i].returnData)})).filter(h=>h.count>0n),held=some.slice(0,VAULTS_MAX);
++  let complete=held.length===some.length;
+   single.forEach((s,i)=>{const r=first[1+holders.length+i];
+-    if(r.success&&r.returnData.length===66&&same('0x'+r.returnData.slice(26),s.holder))tokens.set(Number(s.id),s.holder);});
+-  let complete=true;
++    if(!r.success||r.returnData.length!==66||!same('0x'+r.returnData.slice(26),s.holder))return;
++    if(tokens.size<CLONES_MAX)tokens.set(Number(s.id),s.holder);else complete=false;});
+   if(nft.scan){for(const {id,holder} of await scanned(chain,nft,held,block)){if(tokens.size>=CLONES_MAX){complete=false;break;}tokens.set(id,holder);}return {complete,tokens};}
+   const wanted:{holder:string;index:bigint}[]=[];
+-  for(const {holder,count} of held)for(let index=0n;index<count;index++){if(wanted.length>=CLONES_MAX){complete=false;break;}wanted.push({holder,index});}
++  for(const {holder,count} of held)for(let index=0n;index<count;index++){if(wanted.length+tokens.size>=CLONES_MAX){complete=false;break;}wanted.push({holder,index});}
+   for(let i=0;i<wanted.length;i+=CLONES_PAGE){
+     const page=wanted.slice(i,i+CLONES_PAGE);
+     const out=await many(chain,page.map(w=>at(CALL.tokenOfOwnerByIndex(w.holder,w.index))),block);
+@@ -112,13 +114,14 @@ async function tokensLent(chain:ChainAccess,nft:Collection,wallet:string,lists:L
+     if(type===1||type===2&&same(contract,nft.contract))vaults.add(holder);
+     else if(type===3&&same(contract,nft.contract)&&id>=BigInt(nft.first)&&id<=BigInt(nft.last))single.set(holder+id,{holder,id});
+   };
+-  // In turn from the two registries: delegations sent in one must not push the other's vaults past the limits (cb007014, finding 9).
++  // In turn from the two registries: delegations sent in one must not push the other's vaults past the limits (cb007014,
++  // finding 9). Every address listed is asked what it holds before a limit counts it, or 50 empty ones in each registry would
++  // hide every later vault (4c844e6c, finding 3). DELEGATIONS_ANSWER_MAX bounds the two lists to fewer than 800 in all.
+   const both=[v2??[],v1??[]] as Delegation[][];
+   for(let i=0;i<Math.max(both[0].length,both[1].length);i++)for(const list of both){
+     const d=list[i];if(d&&d.to===wallet&&d.full)lends(d.vault,d.type,d.contract,d.tokenId);}
+-  const some=[...vaults].slice(0,VAULTS_MAX),ones=[...single.values()].slice(0,CLONES_PAGE),held=await tokensHeld(chain,nft,some,ones);
+-  const unchecked=!v2||!v1;
+-  return {unchecked,complete:!unchecked&&held.complete&&some.length===vaults.size&&ones.length===single.size,tokens:held.tokens};
++  const held=await tokensHeld(chain,nft,[...vaults],[...single.values()]),unchecked=!v2||!v1;
++  return {unchecked,complete:!unchecked&&held.complete,tokens:held.tokens};
+ }
+ /** The delegate.xyz lists of one wallet, read once for a request however many collections ask. */
+ type Lists=()=>ReturnType<typeof delegationsTo>;
+@@ -155,18 +158,20 @@ async function viewOf(db:D1Database,program:GoldClaimProgram,found:Found):Promis
+   return {state:'ok',complete:found.complete,claimable:[...found.tokens.keys()].filter(id=>!used.has(id)).sort(order),used:[...used].sort(order),
+     waiting:found.waiting.filter(w=>!used.has(w.id)).sort((a,b)=>a.id-b.id)};
+ }
+-const PROGRAM_RULES=[['world_gold_claim_programs_no_update','UPDATE'],['world_gold_claim_programs_no_delete','DELETE'],['world_gold_claim_programs_no_insert','INSERT']] as const;
++/** SHA-256 of the full text of the ten rules of migrations/0031, in the order of their names, each followed by a line feed and
++ *  without carriage returns (a Windows checkout adds them). tests/gold-claims.test.mjs works it out from the migration. */
++export const CLAIM_RULES_SHA256='ad63b164f31b01549b7348de9e2c509f073b5b98748cc5375ef653cbfca3bdca';
+ /** Tables, rules and view of migrations/0031, and exactly the programmes of src/shared/goldClaims.ts (0031 and 0034). A
+  *  database without them answers 503: nothing is read or credited. */
+ export async function goldClaimsReady(db:D1Database):Promise<boolean>{
+   const names=['world_gold_claims_no_update','world_gold_claims_no_delete','world_gold_claim_tokens_no_update','world_gold_claim_tokens_no_delete','world_gold_claim_programs_no_update','world_gold_claim_programs_no_delete','world_gold_claim_programs_no_insert','world_gold_claim_token_authority','world_gold_claim_authority','world_gold_claim_apply'];
+-  // The two rules are also read for the checks that later forms of the migration added under the same names (cb007014, finding 3).
+   const row=await db.prepare(`SELECT COUNT(*) n FROM sqlite_master WHERE (type='table' AND name IN ('world_gold_claims','world_gold_claim_tokens','world_gold_claim_programs'))
+-   OR (type='trigger' AND name IN (SELECT value FROM json_each(?1)) AND (name NOT IN ('world_gold_claim_token_authority','world_gold_claim_authority') OR sql LIKE '%AS BLOB))<>42%')) OR (type='view' AND name='world_gold_history' AND sql LIKE '%world_gold_claims%')`).bind(JSON.stringify(names)).first<{n:number}>();
++   OR (type='trigger' AND name IN (SELECT value FROM json_each(?1))) OR (type='view' AND name='world_gold_history' AND sql LIKE '%world_gold_claims%')`).bind(JSON.stringify(names)).first<{n:number}>();
+   if(row?.n!==names.length+4)return false;
+-  // The programme table's own three rules, word for word: one made again by hand with less in it is not enough (42b22f94, finding 2).
+-  const rules=PROGRAM_RULES.map(([name,event])=>`CREATE TRIGGER ${name} BEFORE ${event} ON world_gold_claim_programs BEGIN SELECT RAISE(ABORT,'IMMUTABLE_CLAIM_PROGRAM'); END`);
+-  if((await db.prepare('SELECT COUNT(*) n FROM sqlite_master WHERE type=\'trigger\' AND sql IN (SELECT value FROM json_each(?1))').bind(JSON.stringify(rules)).first<{n:number}>())?.n!==rules.length)return false;
++  // All ten rules word for word, the table each is on included: one made again with less in it, or an earlier form of the
++  // migration, is not enough (cb007014, finding 3; 42b22f94, finding 2; 4c844e6c, finding 2).
++  const rules=(await db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name IN (SELECT value FROM json_each(?1)) ORDER BY name").bind(JSON.stringify(names)).all<{sql:string}>()).results;
++  if(await sha256(rules.map(r=>r.sql.replaceAll('\r','')+'\n').join(''))!==CLAIM_RULES_SHA256)return false;
+   const same=await db.prepare(`SELECT (SELECT COUNT(*) FROM world_gold_claim_programs) held,(SELECT COUNT(*) FROM json_each(?1) j JOIN world_gold_claim_programs p ON p.program=json_extract(j.value,'$.id')
+     AND p.contract=json_extract(j.value,'$.contract') AND p.gold=json_extract(j.value,'$.gold') AND p.first_token=json_extract(j.value,'$.firstToken') AND p.last_token=json_extract(j.value,'$.lastToken') AND p.max_tokens=json_extract(j.value,'$.maxTokens')) known`)
+     .bind(JSON.stringify(GOLD_CLAIM_PROGRAMS)).first<{held:number;known:number}>();
+diff --git a/server/held-scan.ts b/server/held-scan.ts
+index 2fcd3da..fe0c981 100644
+--- a/server/held-scan.ts
++++ b/server/held-scan.ts
+@@ -2,9 +2,12 @@ import {address,num} from './multicall-words.ts';
+ // Which of a contract's NFTs some wallets hold, for a contract whose own list by owner is too slow to use: Azuki's
+ // tokenOfOwnerByIndex walks the whole collection for every single token (over 16.7 million gas for one).
+ // This is the creation code of tools/held-scan/HeldScan.sol, sent as the data of an eth_call that names no contract. It is
+-// never deployed, writes nothing and holds nothing. Each page reads ownerOf for 2,000 ids: 8.1 million gas for one holder
+-// and 10.4 million for 100, measured on mainnet on 2026-12-27, and at most 4.9 million more for the longest answer. The call
+-// names HELD_SCAN_GAS, so it does not depend on what a node allows by default (Swarm 42b22f94, finding 3).
++// never deployed, writes nothing and holds nothing. Each page reads ownerOf for 2,000 ids. The call names HELD_SCAN_GAS, so it
++// does not depend on what a node allows by default (Swarm 42b22f94, finding 3).
++// Gas measured on mainnet on 2026-12-27 and 28, page 2,000: one holder 8.1 million; 100 holders, nothing found, 10.0 to 10.4;
++// the 100 largest holders, 719 tokens found, 15.1. The longest answer (768 tokens, 24,576 bytes) costs about 5.2 million, 4.9
++// of them the 200 a byte paid for returned code, so the most is about 15.6 of 16.8 million (Swarm 4c844e6c, finding 5).
++// Measure again when HELD_SCAN_PAGE, VAULTS_MAX (server/gold-claims.ts) or the source changes: no test here can see all gas.
+ // solc 0.8.38, optimizer 10,000 runs, evmVersion cancun, no metadata: tools/held-scan/build.mjs compares the two.
+ // tests/held-scan.test.mjs runs this code and pins its hash and the source's.
+ /** 16,777,216, the most one Ethereum transaction may use (EIP-7825). */
+diff --git a/tests/gold-claims.test.mjs b/tests/gold-claims.test.mjs
+index e0e5011..84b7142 100644
+--- a/tests/gold-claims.test.mjs
++++ b/tests/gold-claims.test.mjs
+@@ -9,10 +9,11 @@ import {fakeChain,fakeImd,setup as worldSetup,START} from './wallet-harness.mjs'
+ import {SESSION_COOKIE,sha256} from '../server/auth.ts';
+ import {LimiterMissing} from '../server/world-api.ts';
+ import {OwnershipUnavailable} from '../server/ownership.ts';
+-import {CLONES_MAX,CLONES_PAGE,GOLD_CLAIMS_BUDGET,GOLD_CLAIM_WRITE_BUDGET,GOLD_CLAIMS_PATH,VAULTS_MAX,creditGoldClaim,goldClaimsReady,handleGoldClaims} from '../server/gold-claims.ts';
++import {CLAIM_RULES_SHA256,CLONES_MAX,CLONES_PAGE,GOLD_CLAIMS_BUDGET,GOLD_CLAIM_WRITE_BUDGET,GOLD_CLAIMS_PATH,VAULTS_MAX,creditGoldClaim,goldClaimsReady,handleGoldClaims} from '../server/gold-claims.ts';
+ import {CLONEX_DRIP_IDS,isCloneXDrip} from '../server/clonex-drip.ts';
+ import {AZUKI_RARE_IDS,AZUKI_SPIRIT_IDS,azukiTier} from '../server/azuki-tiers.ts';
+ import {readHeldScan} from '../server/held-scan.ts';
++import {DELEGATIONS_ANSWER_MAX} from '../server/clone-pods.ts';
+ import {GOLD_CLAIM_PROGRAMS,goldClaimProgram} from '../src/shared/goldClaims.ts';
+ import {SEAT_COLLECTION} from '../src/world/market.ts';
+ import {createWorker} from '../worker/app.ts';
+@@ -198,7 +199,7 @@ test('large holders are read in pages at one block; past the limits the answer s
+  const pages=f.chain.asked.filter(a=>!a.registry&&a.block!=='latest');assert.deepEqual(pages.map(p=>p.targets.length),[CLONES_PAGE,7]);assert.ok(pages.every(p=>BigInt(p.block)===f.chain.block));
+  f.chain.clones=fill(CLONES_MAX,W);assert.equal((await f.call()).body.programs['clonex-drip'].complete,true);
+  f.chain.clones=fill(CLONES_MAX+1,W);const cut=(await f.claim('clonex-drip')).body;assert.deepEqual([cut.view.complete,cut.claimed.tokens],[false,CLONES_MAX]);
+- const many=Array.from({length:VAULTS_MAX+1},(_,i)=>'0x'+(i+1).toString(16).padStart(40,'0'));f.chain.clones={[D5]:many[0]};f.chain.v2={[W]:many.map(v=>v2(W,v))};
++ const many=Array.from({length:VAULTS_MAX+1},(_,i)=>'0x'+(i+1).toString(16).padStart(40,'0'));f.chain.clones=Object.fromEntries(many.map((v,i)=>[CLONEX_DRIP_IDS[i],v]));f.chain.v2={[W]:many.map(v=>v2(W,v))};
+  assert.equal((await f.call()).body.programs['clonex-drip'].complete,false);f.chain.v2[W].pop();assert.equal((await f.call()).body.programs['clonex-drip'].complete,true);
+ });
+ test('no answer from the chain is "unavailable": nothing is credited, and one programme does not stop the other',async t=>{
+@@ -278,7 +279,10 @@ test('wallets that only look cannot stop another wallet’s claim',async t=>{
+ test('Swarm 42b22f94 finding 2: migrations/0034 applied twice, or stopped anywhere and applied again, never leaves the programmes open',async t=>{
+  const sql=readFileSync(new URL('../migrations/0034_gold_claim_programs.sql',import.meta.url),'utf8'),steps=sql.replace(/^--.*$/gm,'').split(/;\s*\n(?!BEGIN)/).map(s=>s.trim()).filter(Boolean);assert.equal(steps.length,5);
+  const closed=(raw,at)=>{for(const q of ["INSERT INTO world_gold_claim_programs VALUES('azuki-x','"+AZUKI+"',1000000,0,9999,10000)","INSERT OR REPLACE INTO world_gold_claim_programs VALUES('imd-agent','"+SEATS+"',9,0,1999,2000)","INSERT OR REPLACE INTO world_gold_claim_programs VALUES('clonex-drip','"+CLONEX+"',9,1,19764,3052)",
+-  "UPDATE world_gold_claim_programs SET gold=9","DELETE FROM world_gold_claim_programs",...raw.prepare("SELECT 1 FROM world_gold_claim_programs WHERE program='azuki'").get()?["INSERT OR REPLACE INTO world_gold_claim_programs VALUES('azuki','"+AZUKI+"',50000,0,9999,9046)"]:[]])assert.throws(()=>raw.exec(q),/IMMUTABLE_CLAIM_PROGRAM/,at+': '+q);};
++  "UPDATE world_gold_claim_programs SET gold=9","DELETE FROM world_gold_claim_programs",
++  // Swarm 4c844e6c finding 1: a right name with one wrong value, and a right row put over another programme's rowid.
++  "INSERT INTO world_gold_claim_programs VALUES('azuki','"+AZUKI+"',1000000000,0,9999,1000000)","INSERT INTO world_gold_claim_programs VALUES('azuki','"+CLONEX+"',500,0,9999,9046)","INSERT INTO world_gold_claim_programs VALUES('azuki','"+AZUKI+"',501,0,9999,9046)","INSERT INTO world_gold_claim_programs VALUES('azuki','"+AZUKI+"',500,1,9999,9046)","INSERT INTO world_gold_claim_programs VALUES('azuki','"+AZUKI+"',500,0,9998,9046)","INSERT INTO world_gold_claim_programs VALUES('azuki','"+AZUKI+"',500,0,9999,9047)",
++  ...[1,2].map(id=>"INSERT OR REPLACE INTO world_gold_claim_programs(rowid,program,contract,gold,first_token,last_token,max_tokens) VALUES("+id+",'clonex','"+CLONEX+"',500,1,19764,16712)"),...raw.prepare("SELECT 1 FROM world_gold_claim_programs WHERE program='azuki'").get()?["INSERT OR REPLACE INTO world_gold_claim_programs VALUES('azuki','"+AZUKI+"',50000,0,9999,9046)"]:[]])assert.throws(()=>raw.exec(q),/IMMUTABLE_CLAIM_PROGRAM/,at+': '+q);};
+  for(let stop=0;stop<=steps.length;stop++){
+   const db=openD1(migrationFiles().filter(n=>Number(n.slice(0,4))<34));t.after(()=>db.raw.close());
+   for(const s of steps.slice(0,stop))db.raw.exec(s+';');closed(db.raw,'stopped after '+stop);
+@@ -286,10 +290,16 @@ test('Swarm 42b22f94 finding 2: migrations/0034 applied twice, or stopped anywhe
+   assert.deepEqual(db.raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='world_gold_claim_programs' ORDER BY name").all().map(r=>r.name),['delete','insert','update'].map(x=>'world_gold_claim_programs_no_'+x));
+  }
+ });
+-test('Swarm 42b22f94 finding 2: a programme rule made again with less in it keeps the routes closed',async t=>{
+- const f=await setup(t),raw=f.db.raw;for(const event of ['update','delete','insert']){
+-  const name='world_gold_claim_programs_no_'+event,sql=raw.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(name).sql,weak=sql.replace(' BEGIN'," WHEN 1=0 BEGIN");assert.notEqual(weak,sql);
+-  raw.exec('DROP TRIGGER '+name);raw.exec(weak);assert.equal(await goldClaimsReady(f.db),false,name);raw.exec('DROP TRIGGER '+name);raw.exec(sql);assert.equal(await goldClaimsReady(f.db),true);}
++test('Swarm 42b22f94 and 4c844e6c finding 2: any of the ten rules made again with less in it keeps the routes closed',async t=>{
++ const f=await setup(t),raw=f.db.raw,rules=raw.prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('world_gold_claims','world_gold_claim_tokens','world_gold_claim_programs') ORDER BY name").all();assert.equal(rules.length,10);
++ assert.equal(createHash('sha256').update(rules.map(r=>r.sql.replaceAll('\r','')+'\n').join('')).digest('hex'),CLAIM_RULES_SHA256);
++ const put=async(name,sql)=>{raw.exec('DROP TRIGGER '+name);raw.exec(sql);return goldClaimsReady(f.db);};
++ for(const {name,sql} of rules){
++  const last=sql.lastIndexOf('SELECT CASE'),weaker=[sql.replace(' BEGIN',' WHEN 1=0 BEGIN'),...last>0?[sql.slice(0,last)+'END']:[]];
++  for(const weak of weaker){assert.notEqual(weak,sql);assert.equal(await put(name,weak),false,name);}
++  assert.equal(await put(name,sql),true,name);
++  // The migration's line ends differ between checkouts; that alone is not another rule.
++  for(const same of [sql.replaceAll('\r',''),sql.replaceAll('\r','').replaceAll('\n','\r\n')])assert.equal(await put(name,same),true,name);}
+ });
+ // Swarm 42b22f94 finding 1. The chain's answers are kept from one look and given again, so the fake chain's own work is not
+ // counted; what is measured is the whole request, on this computer's processor and not Cloudflare's.
+@@ -299,10 +309,13 @@ test('Swarm 42b22f94 finding 1: a look and a claim at the code’s own limits co
+  for(let i=0;i<CLONES_MAX;i++){clones[1+i*7]=W;azukis[i*4]=W;}
+  vaults.forEach((v,k)=>{const each=CLONES_MAX/VAULTS_MAX;for(let j=0;j<each;j++){clones[10000+k*each+j]=v;azukis[5001+(k*each+j)*4]=v;}});
+  const f=await setup(t,{clones,azukis}),plain=f.chain.fetch,kept=new Map();f.chain.v2={[W]:vaults.map(v=>v2(W,v))};
++ // A stranger's delegations from addresses that hold nothing, as many as the registries' answer may have (4c844e6c, finding 4).
++ const strangers=620;f.chain.v1={[W]:Array.from({length:strangers},(_,i)=>v1(W,'0xabc'+String(i).padStart(37,'0')))};
+  f.chain.fetch=async(url,init)=>{let a=kept.get(init.body);if(a===undefined)kept.set(init.body,a=await (await plain(url,init)).text());return new Response(a);};
+  const first=(await f.call()).body.programs,sent=[...kept.keys()].reduce((n,x)=>n+x.length,0),got=[...kept.values()].reduce((n,x)=>n+x.length,0);
+  // How much is written and read decides the cost, and it does not depend on how busy this computer is.
+- assert.ok(sent<800_000&&got<700_000,sent+' sent, '+got+' read');assert.ok(f.chain.asked.filter(a=>!a.registry).reduce((n,a)=>n+a.targets.length,0)<=2*CLONES_MAX+2*(VAULTS_MAX+3));assert.ok(first.clonex.complete&&first.azuki.complete);assert.deepEqual([first.clonex.claimable.length+first['clonex-drip'].claimable.length,first.azuki.claimable.length+first['azuki-rare'].claimable.length+first['azuki-spirit'].claimable.length],[2*CLONES_MAX,2*CLONES_MAX]);
++ assert.ok(sent<1_350_000&&got<1_250_000,sent+' sent, '+got+' read');assert.ok(f.chain.asked.filter(a=>!a.registry).reduce((n,a)=>n+a.targets.length,0)<=2*CLONES_MAX+2*(VAULTS_MAX+strangers+3));
++ const listed=Math.max(...[...kept.values()].map(x=>x.length).filter(n=>n<=DELEGATIONS_ANSWER_MAX+100));assert.ok(listed>DELEGATIONS_ANSWER_MAX*.97,'the registries’ answer is about as long as one may be: '+listed);assert.ok(first.clonex.complete&&first.azuki.complete);assert.deepEqual([first.clonex.claimable.length+first['clonex-drip'].claimable.length,first.azuki.claimable.length+first['azuki-rare'].claimable.length+first['azuki-spirit'].claimable.length],[2*CLONES_MAX,2*CLONES_MAX]);
+  const cost=async run=>{let best=Infinity;for(let i=0;i<4;i++){const at=process.cpuUsage();for(let k=0;k<16;k++)await run();const used=process.cpuUsage(at);best=Math.min(best,(used.user+used.system)/16000);}return best;};
+  // Sixteen at a time, because Windows counts CPU time in steps of 15.6 ms. Less what a wallet that holds nothing costs here: the session, the database (another machine on Cloudflare) and this test's own work.
+  const none=await cost(()=>f.call({cookie:TOKEN_B})),look=await cost(()=>f.call())-none,claim=await cost(()=>f.claim('clonex'))-none;
+@@ -388,8 +401,8 @@ test('Swarm cb007014 findings 6 and 8: nothing credited and something not checke
+  f.chain.registry='ok';assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:1,gold:1000});
+  f.chain.registry='http';again(await f.claim('clonex-drip'));f.chain.registry='ok';assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:0,gold:0},'all checked: nothing is left');
+  // A list cut at a limit is not complete, but checking again changes nothing: that stays an answer.
+- f.chain.v1={};f.chain.v2={[W]:Array.from({length:VAULTS_MAX+1},(_,i)=>v2(W,'0x'+(i+1).toString(16).padStart(40,'0')))};
+- const cut=await f.claim('clonex-drip');assert.deepEqual([cut.status,cut.body.claimed.tokens,cut.body.view.complete],[200,0,false]);
++ const many=Array.from({length:VAULTS_MAX+1},(_,i)=>'0x'+(i+1).toString(16).padStart(40,'0'));f.chain.v1={};f.chain.v2={[W]:many.map(v=>v2(W,v))};f.chain.clones=Object.fromEntries(many.map((v,i)=>[CLONEX_DRIP_IDS[i+1],v]));
++ assert.equal((await f.claim('clonex-drip')).body.claimed.tokens,VAULTS_MAX);const cut=await f.claim('clonex-drip');assert.deepEqual([cut.status,cut.body.claimed.tokens,cut.body.view.complete],[200,0,false]);
+  // Seats: one used already, the index refused. Then a household cut at its own cap ('partial').
+  const s=await setup(t,{owners:{5:W},seats:{[W]:[seat(5)]}});assert.equal((await s.claim('imd-agent')).body.claimed.tokens,1);
+  s.state.recheck='limited';again(await s.claim('imd-agent'));s.state.recheck='partial';assert.equal((await s.claim('imd-agent')).status,200);
+@@ -398,8 +411,32 @@ test('Swarm cb007014 finding 9: empty delegations sent in one registry do not pu
+  const empty=(n,make)=>Array.from({length:n},(_,i)=>make(W,'0xabc'+String(i).padStart(37,'0')));
+  for(const [full,other,make,vault] of [['v2','v1',v2,v1],['v1','v2',v1,v2]]){
+   const f=await setup(t,{clones:{[D1]:VAULT,[D2]:VAULT2}});f.chain[full]={[W]:empty(VAULTS_MAX*3,make)};f.chain[other]={[W]:[vault(W,VAULT),vault(W,VAULT2)]};
+-  const look=(await f.call()).body.programs['clonex-drip'];assert.deepEqual([look.complete,look.claimable],[false,[D1,D2]],full);
+-  assert.equal(Math.max(...f.chain.asked.map(a=>a.targets.length)),VAULTS_MAX+1,'no more vaults are read than before');
++  const look=(await f.call()).body.programs['clonex-drip'];assert.deepEqual([look.complete,look.claimable],[true,[D1,D2]],full);
++ }
++});
++test('Swarm 4c844e6c finding 3: addresses that hold nothing take no vault’s place, in both registries at once and as single tokens',async t=>{
++ const empty=(n,from,make,patch)=>Array.from({length:n},(_,i)=>make(W,'0x'+from+String(i).padStart(37,'0'),patch?.(i)));
++ for(const n of [49,50,150]){
++  const f=await setup(t,{clones:{[D1]:VAULT,[D2]:VAULT},azukis:{[AZ[0]]:VAULT,[AZ[1]]:VAULT}});f.chain.v2={[W]:[...empty(n,'abc',v2),v2(W,VAULT)]};f.chain.v1={[W]:[...empty(n,'def',v1),v1(W,VAULT)]};
++  const look=(await f.call()).body.programs;assert.deepEqual([look['clonex-drip'].complete,look['clonex-drip'].claimable,look.azuki.complete,look.azuki.claimable],[true,[D1,D2],true,[AZ[0],AZ[1]]],String(n));
++  assert.ok(f.chain.scans.every(s=>s.holders.length===1),'the scan is given only who holds some');
++  assert.deepEqual((await f.claim('clonex-drip')).body.claimed,{tokens:2,gold:2000});assert.deepEqual((await f.claim('azuki')).body.claimed,{tokens:2,gold:1000});
++ }
++ // The same with one-token delegations of tokens their senders do not hold, before a true one.
++ const f=await setup(t,{clones:{[D1]:VAULT}}),one=i=>({type_:3,contract_:CLONEX,tokenId:BigInt(i)});f.chain.v2={[W]:empty(200,'abc',v2,i=>one(PLAIN[i]))};f.chain.v1={[W]:[...empty(200,'def',v1,i=>one(PLAIN[i])),v1(W,VAULT,one(D1))]};
++ const look=(await f.call()).body.programs['clonex-drip'];assert.deepEqual([look.complete,look.claimable],[true,[D1]]);
++});
++test('Swarm 4c844e6c finding 4: single tokens and whole vaults share one limit, in both collections',async t=>{
++ const vaults=Array.from({length:VAULTS_MAX},(_,i)=>'0x'+(i+4097).toString(16).padStart(40,'0')),each=CLONES_MAX/VAULTS_MAX,singles=300,lone=i=>'0xabc'+String(i).padStart(37,'0');
++ for(const [book,contract,first,ids] of [['clones',CLONEX,1,['clonex','clonex-drip']],['azukis',AZUKI,0,['azuki','azuki-rare','azuki-spirit']]]){
++  const f=await setup(t),count=async()=>{const p=(await f.call()).body.programs;return [ids.reduce((n,id)=>n+p[id].claimable.length,0),p[ids[0]].complete];};
++  f.chain[book]={};vaults.forEach((v,k)=>{for(let j=0;j<each;j++)f.chain[book][first+k*each+j]=v;});for(let i=0;i<singles;i++)f.chain[book][5000+i]=lone(i);
++  f.chain.v2={[W]:vaults.map(v=>v2(W,v))};assert.deepEqual(await count(),[CLONES_MAX,true],book);
++  f.chain.v1={[W]:Array.from({length:singles},(_,i)=>v1(W,lone(i),{type_:3,contract_:contract,tokenId:BigInt(5000+i)}))};assert.deepEqual(await count(),[CLONES_MAX,false],book+' with single tokens');
++  f.chain.v2={[W]:vaults.slice(0,(CLONES_MAX-singles)/each).map(v=>v2(W,v))};assert.deepEqual(await count(),[CLONES_MAX,true],book+' at the limit');
++  // More single tokens than the limit, with no vault.
++  f.chain.v2={};f.chain[book]={};for(let i=0;i<=CLONES_MAX;i++)f.chain[book][5000+i]=lone(i);const all=n=>({[W]:Array.from({length:n},(_,i)=>v1(W,lone(i),{type_:3,contract_:contract,tokenId:BigInt(5000+i)}))});
++  f.chain.v1=all(CLONES_MAX);assert.deepEqual(await count(),[CLONES_MAX,true]);f.chain.v1=all(CLONES_MAX+1);assert.deepEqual(await count(),[CLONES_MAX,false]);
+  }
+ });
+ test('Swarm cb007014 finding 10: a wallet that used up its looks can still claim',async t=>{
+diff --git a/tests/held-scan.test.mjs b/tests/held-scan.test.mjs
+index 3df9ed9..ff5f5dd 100644
+--- a/tests/held-scan.test.mjs
++++ b/tests/held-scan.test.mjs
+@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
+ import {createHash} from 'node:crypto';
+ import {encodeAbiParameters} from 'viem';
+ import {HELD_SCAN_CODE,HELD_SCAN_GAS,HELD_SCAN_PAGE,heldScanData,readHeldScan} from '../server/held-scan.ts';
++import {VAULTS_MAX} from '../server/gold-claims.ts';
+ import {AZUKI,HELD_SCAN_ARGS} from './gold-claims-chain.mjs';
+ import {runCreation} from './mini-evm.mjs';
+ // Swarm 42b22f94 finding 5: the scan's own code is run here, not a JavaScript stand-in.
+@@ -40,6 +41,14 @@ test('an ownerOf that reverts, and an answer longer than a contract may be, are
+  assert.deepEqual([scan(id=>id===15?undefined:who(7),10,19,[who(7)]).ok],[false]);
+  const all=n=>scan(()=>who(7),0,n-1,[who(7)]);assert.equal(all(768).rows.length,768);assert.equal(all(769).ok,false);
+ });
++test('Swarm 4c844e6c finding 5: what the longest answer pays for its bytes, with the most measured on mainnet, stays under the gas the call names',()=>{
++ // tests/mini-evm.mjs charges nothing. 200 gas a byte of returned code (the yellow paper's G_codedeposit) is the largest part of an
++ // answer; the rest was measured (server/held-scan.ts): 100 holders with nothing found, and 0.3 million for keeping 768 tokens.
++ const r=scan(()=>who(7),0,767,[who(7)]),bytes=r.out.length/2;assert.equal(bytes,24_576);assert.equal(bytes*200,4_915_200);
++ assert.ok(10_400_000+300_000+bytes*200<Number(HELD_SCAN_GAS)*.94,'about 15.6 of 16.8 million');
++ // The measured part grows with these two and with the code, which is pinned above. When one changes, measure again.
++ assert.deepEqual([HELD_SCAN_PAGE,VAULTS_MAX],[2000,100]);
++});
+ test('100 holders cost about as much as one',()=>{
+  const own=()=>who(5),steps=n=>scan(own,0,499,Array.from({length:n},(_,i)=>who(1000+i))).steps;const one=steps(1),many=steps(100);assert.ok(many<one*2.5,one+' and '+many+' steps');
+ });
+diff --git a/tools/held-scan/build.mjs b/tools/held-scan/build.mjs
+index e3231cd..7c23368 100644
+--- a/tools/held-scan/build.mjs
++++ b/tools/held-scan/build.mjs
+@@ -1,6 +1,6 @@
+ // Compiles HeldScan.sol with the settings server/held-scan.ts names and compares the result with HELD_SCAN_CODE there.
+ //   node tools/held-scan/build.mjs <folder of the npm package solc> [a soljson file of 0.8.38]      (--print writes the code out)
+-// solc is not a dependency of this project; tests/gold-claims-chain.test.mjs runs the code itself and pins both hashes.
++// solc is not a dependency of this project; tests/held-scan.test.mjs runs the code itself and pins both hashes.
+ import {readFileSync} from 'node:fs';
+ import {createRequire} from 'node:module';
+ import {resolve} from 'node:path';

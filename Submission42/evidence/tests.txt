@@ -1,0 +1,59 @@
+World source: live commit 01479fb plus patch 1.
+Whole test suite (node --test, eight shards at once): 4,644 tests, 4,639 pass, 0 fail, 5 skipped.
+tsc --noEmit: 0 errors. Wallet lock: 70 files match.
+All migrations up to 0034 applied to Cloudflare's local D1 (wrangler d1 migrations apply --local, on the source before the move from 302d2e4
+to 01479fb): six programmes, and the ten rules with exactly the hash goldClaimsReady compares.
+
+The reproductions of findings 1 to 4 of 4c844e6c were run on the fixed files (before the same move) and none occurs: 1. both inputs are refused at every stopping point;
+2. all ten weakened rules answer "not ready"; 3. with 50 empty delegations in each registry the vault's tokens are found; 4. 600 tokens, complete: false.
+
+Removal checks: one guard taken out at a time; the number is how many tests of tests/gold-claims.test.mjs, tests/multicall-words.test.mjs and
+tests/held-scan.test.mjs then fail (run before the same move; these files did not change with it).
+1  found tokens need not match balanceOf
+  0  a page that failed counts as empty  (the balance check above still refuses it)
+  7  the scan reads latest, not the block of the balances
+  6  an NFT is offered under every programme of its collection
+  1  ids outside the collection are kept
+  2  a CloneX delegation counts for Azuki
+  1  a one-token delegation of any contract counts
+  1  programmes in the database not compared with the code
+  1  an extra programme in the database passes
+  2  a wallet with no Azuki is scanned too
+  1  delegations read once for each collection
+  1  a word with unknown bits is read
+  2  a holder outside the list is read
+  1  ids out of order or repeated are read
+  2  a Spirit is not told apart
+ 38  an amount differs from the database
+  2  the holders of a scan are not put in order
+  7  the scan names no gas
+  1  a result that points outside the answer is read
+  2  an answer with another number of results is read
+  1  a success word that is neither 0 nor 1 is read
+  1  an answer that is not hex is read
+  1  a call that failed counts as an answer
+ 13  the number of holders is written wrong
+  2  the token limit is doubled
+New in this submission:
+  1  the stand-in rule does not compare the GOLD
+  1  the stand-in rule does not compare the contract
+  1  the stand-in rule does not compare the first token
+  1  the stand-in rule does not compare the last token
+  1  the stand-in rule does not compare the most tokens
+  1  the stand-in rule lets a REPLACE name a rowid that exists
+  2  the ten rules are not compared
+ 37  a carriage return makes a rule another rule
+  4  vaults are cut before their balances are read
+  2  vaults that hold some have no limit
+  2  vaults were cut and the answer says complete
+  2  one-token delegations are cut before their owners are read
+  1  one-token delegations do not count towards the limit
+  1  one-token delegations have no limit of their own
+  1  one-token delegations were cut and the answer says complete
+
+CPU, Node 24 on a desktop computer, not workerd; the chain's answers were recorded and given again; the whole request with an in-memory
+database, less what a wallet that holds nothing costs. Wallet and 100 vaults at the token limits, both collections, and a stranger's 620
+delegations: about 17 to 19 ms a look or a claim, 22 to 25 in busier runs. The limit on Cloudflare is 50.
+
+Gas of a scan page of 2,000 Azuki, eth_estimateGas on public mainnet endpoints, 2026-12-27 and 28: 1 holder 8.1 million; 100 holders, nothing
+found, 10.0 to 10.4; the 100 largest holders, 719 tokens found, 15.1. Worked out for a full answer (768 tokens): about 15.6 of 16.8 million.
